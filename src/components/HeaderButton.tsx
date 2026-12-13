@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
 
-import { colors, fontSize, HIT_SLOP, spacing } from "../theme";
+import { colors, elevation, fontSize, gradients, HIT_SLOP, radius, spacing } from "../theme";
+import { PressableScale } from "./ui/PressableScale";
 
 type Props = {
   onPress: () => void;
@@ -10,27 +12,65 @@ type Props = {
   icon?: keyof typeof Ionicons.glyphMap;
   title?: string;
   disabled?: boolean;
+  /** 文字ありのときの見た目。primary はグラデーションのピル、plain は文字だけ（キャンセルなど） */
+  variant?: "primary" | "plain";
 };
 
-/** ナビゲーションヘッダーに置くボタン */
-export function HeaderButton({ onPress, accessibilityLabel, icon, title, disabled }: Props) {
+/**
+ * ナビゲーションヘッダーに置くボタン。
+ * アイコンだけなら丸いボタン、文字ありなら主操作としてグラデーションの小さなピルにする。
+ */
+export function HeaderButton({ onPress, accessibilityLabel, icon, title, disabled, variant = "primary" }: Props) {
+  const isAction = !!title && variant === "primary";
+  const isPlain = !!title && variant === "plain";
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       disabled={disabled}
       hitSlop={HIT_SLOP}
+      scaleTo={0.9}
+      haptic={isAction ? "tap" : "select"}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => [styles.base, (pressed || disabled) && styles.dim]}
+      accessibilityState={{ disabled: !!disabled }}
+      style={[isAction ? styles.pill : isPlain ? styles.plain : styles.circle, disabled && styles.dim]}
     >
-      {icon && <Ionicons name={icon} size={24} color={colors.primary} />}
-      {title && <Text style={styles.title}>{title}</Text>}
-    </Pressable>
+      {isAction && (
+        <LinearGradient
+          colors={gradients.brand}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: radius.pill }]}
+        />
+      )}
+      {icon && <Ionicons name={icon} size={isAction ? 16 : 20} color={isAction ? colors.white : colors.text} />}
+      {title && <Text style={[styles.title, isPlain && styles.plainTitle]}>{title}</Text>}
+    </PressableScale>
   );
 }
 
 const styles = StyleSheet.create({
-  base: { paddingHorizontal: spacing.xs, minHeight: 36, justifyContent: "center", flexDirection: "row", alignItems: "center" },
-  title: { fontSize: fontSize.md, color: colors.primary, fontWeight: "700" },
+  circle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.hairline,
+    ...elevation.sm,
+  },
+  pill: {
+    minHeight: 34,
+    paddingHorizontal: spacing.md + 2,
+    borderRadius: radius.pill,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+  },
+  plain: { minHeight: 34, paddingHorizontal: spacing.xs, justifyContent: "center" },
+  title: { fontSize: fontSize.sm + 1, color: colors.white, fontWeight: "800" },
+  plainTitle: { color: colors.textSecondary, fontWeight: "700", fontSize: fontSize.md },
   dim: { opacity: 0.4 },
 });

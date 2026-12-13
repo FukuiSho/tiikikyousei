@@ -1,19 +1,22 @@
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 
-import { Avatar } from "@/src/components/Avatar";
 import { Button } from "@/src/components/Button";
 import { EmptyState } from "@/src/components/EmptyState";
 import { Loading } from "@/src/components/Loading";
-import { ProfileDetails } from "@/src/components/ProfileDetails";
+import { ProfileDetails, ProfileHero } from "@/src/components/ProfileDetails";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useModerationActions } from "@/src/hooks/useModerationActions";
 import { useUserProfile } from "@/src/hooks/useUserProfile";
 import type { Encounter } from "@/src/lib/models";
 import { formatRelativeTime } from "@/src/lib/time";
+import { enterPop, enterUp } from "@/src/motion";
 import { subscribeEncounterWith } from "@/src/services/encounters";
-import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { colors, elevation, fontSize, gradients, radius, spacing } from "@/src/theme";
 
 /** 他のユーザーの公開プロフィール */
 export default function UserScreen() {
@@ -42,64 +45,97 @@ export default function UserScreen() {
   const blocked = blockedUserIds.has(profile.uid);
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
-      <Stack.Screen options={{ title: profile.displayName }} />
-      <View style={styles.card}>
-        <Avatar uri={blocked ? null : profile.iconURL} name={profile.displayName} size={88} />
-        <Text style={styles.name}>{profile.displayName}</Text>
-        {!blocked && profile.oneMessage ? <Text style={styles.oneMessage}>{profile.oneMessage}</Text> : null}
-        {encounter && (
-          <View style={styles.encounter}>
-            <Text style={styles.encounterText}>
-              {encounter.count}回すれ違い・最後は{formatRelativeTime(encounter.lastAt)}
-            </Text>
-          </View>
-        )}
-      </View>
+    <View style={styles.screen}>
+      <LinearGradient pointerEvents="none" colors={gradients.heroWash} style={styles.wash} />
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <Stack.Screen options={{ title: profile.displayName }} />
+        <Animated.View entering={enterUp(0)}>
+          <ProfileHero
+            iconURL={blocked ? null : profile.iconURL}
+            name={profile.displayName}
+            oneMessage={blocked ? null : profile.oneMessage}
+          >
+            {encounter && (
+              <Animated.View entering={enterPop(220)} style={styles.encounter}>
+                <Ionicons name="footsteps" size={14} color={colors.primary} />
+                <Text style={styles.encounterText}>
+                  {encounter.count}回すれ違い・最後は{formatRelativeTime(encounter.lastAt)}
+                </Text>
+              </Animated.View>
+            )}
+          </ProfileHero>
+        </Animated.View>
 
-      {blocked ? (
-        <Text style={styles.blockedText}>このユーザーをブロックしています。</Text>
-      ) : (
-        <View style={styles.section}>
+        {blocked ? (
+          <Animated.View entering={enterUp(1)} style={styles.blockedCard}>
+            <View style={styles.blockedIcon}>
+              <Ionicons name="ban-outline" size={18} color={colors.textSecondary} />
+            </View>
+            <Text style={styles.blockedText}>このユーザーをブロックしています。</Text>
+          </Animated.View>
+        ) : (
           <ProfileDetails profile={profile} emptyText="プロフィールはまだ登録されていません。" />
-        </View>
-      )}
+        )}
 
-      {!isSelf && (
-        <View style={styles.actions}>
-          {blocked ? (
-            <Button title="ブロックを解除" variant="secondary" onPress={() => unblock(profile.uid)} />
-          ) : (
+        {!isSelf && (
+          <Animated.View entering={enterUp(5)} style={styles.actions}>
+            {blocked ? (
+              <Button title="ブロックを解除" variant="secondary" onPress={() => unblock(profile.uid)} />
+            ) : (
+              <Button
+                title="ブロック"
+                icon="ban-outline"
+                variant="danger"
+                onPress={async () => {
+                  if (await block(profile.uid, profile.displayName)) router.back();
+                }}
+              />
+            )}
             <Button
-              title="ブロック"
-              icon="ban-outline"
-              variant="danger"
-              onPress={async () => {
-                if (await block(profile.uid, profile.displayName)) router.back();
-              }}
+              title="このユーザーを通報"
+              icon="flag-outline"
+              variant="ghost"
+              onPress={() => report({ type: "user", targetUserId: profile.uid })}
             />
-          )}
-          <Button
-            title="このユーザーを通報"
-            icon="flag-outline"
-            variant="ghost"
-            onPress={() => report({ type: "user", targetUserId: profile.uid })}
-          />
-        </View>
-      )}
-    </ScrollView>
+          </Animated.View>
+        )}
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: colors.background },
+  wash: { position: "absolute", top: 0, left: 0, right: 0, height: 300 },
   center: { flex: 1, justifyContent: "center", backgroundColor: colors.background },
   content: { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.xxl },
-  card: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.xl, alignItems: "center", gap: spacing.sm },
-  name: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text, marginTop: spacing.xs },
-  oneMessage: { fontSize: fontSize.md, color: colors.textSecondary, textAlign: "center" },
-  encounter: { backgroundColor: colors.primarySoft, borderRadius: radius.pill, paddingHorizontal: spacing.md, paddingVertical: spacing.xs, marginTop: spacing.xs },
-  encounterText: { fontSize: fontSize.sm, color: colors.primary, fontWeight: "700" },
-  section: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.lg },
-  blockedText: { fontSize: fontSize.sm, color: colors.textSecondary, textAlign: "center" },
-  actions: { gap: spacing.sm },
+  encounter: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs + 2,
+    backgroundColor: colors.primarySoft,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm - 2,
+  },
+  encounterText: { fontSize: fontSize.sm, color: colors.primaryDeep, fontWeight: "800" },
+  blockedCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    padding: spacing.lg,
+    ...elevation.sm,
+  },
+  blockedIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceMuted,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  blockedText: { flex: 1, fontSize: fontSize.sm, color: colors.textSecondary, fontWeight: "600" },
+  actions: { gap: spacing.sm, marginTop: spacing.sm },
 });

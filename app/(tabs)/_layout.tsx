@@ -1,10 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Redirect, Tabs, useRouter } from "expo-router";
+import { Redirect, Tabs } from "expo-router";
 import React from "react";
 
-import { HeaderButton } from "@/src/components/HeaderButton";
+import { FloatingTabBar } from "@/src/components/ui/FloatingTabBar";
 import { useSession } from "@/src/contexts/SessionContext";
-import { colors, fontSize } from "@/src/theme";
+import { colors } from "@/src/theme";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -15,42 +15,25 @@ const tabIcon = (active: IconName, inactive: IconName) => {
   return TabIcon;
 };
 
+/** 各タブの画面は自前の見出し（大きなタイトル＋すりガラスの小見出し）を持つので、ネイティブのヘッダーは出さない */
 export default function TabLayout() {
   const { status } = useSession();
-  const router = useRouter();
   if (status !== "ready") return <Redirect href="/" />;
 
   return (
     <Tabs
+      tabBar={(props) => <FloatingTabBar {...props} />}
       screenOptions={{
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.textMuted,
-        tabBarLabelStyle: { fontSize: fontSize.xs, fontWeight: "600" },
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
-        headerTitleStyle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
-        headerStyle: { backgroundColor: colors.surface },
-        headerShadowVisible: false,
+        headerShown: false,
+        animation: "shift",
         sceneStyle: { backgroundColor: colors.background },
       }}
     >
-      <Tabs.Screen
-        name="map"
-        options={{ title: "地図", headerShown: false, tabBarIcon: tabIcon("map", "map-outline") }}
-      />
-      <Tabs.Screen
-        name="encounters"
-        options={{ title: "すれ違い", tabBarIcon: tabIcon("people", "people-outline") }}
-      />
+      <Tabs.Screen name="map" options={{ title: "地図", tabBarIcon: tabIcon("map", "map-outline") }} />
+      <Tabs.Screen name="encounters" options={{ title: "すれ違い", tabBarIcon: tabIcon("people", "people-outline") }} />
       <Tabs.Screen
         name="mypage"
-        options={{
-          title: "マイページ",
-          tabBarIcon: tabIcon("person-circle", "person-circle-outline"),
-          headerRight: () => (
-            <HeaderButton icon="settings-outline" accessibilityLabel="設定" onPress={() => router.push("/settings")} />
-          ),
-          headerRightContainerStyle: { paddingRight: 12 },
-        }}
+        options={{ title: "マイページ", tabBarIcon: tabIcon("person-circle", "person-circle-outline") }}
       />
     </Tabs>
   );

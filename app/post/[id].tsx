@@ -1,28 +1,29 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Avatar } from "@/src/components/Avatar";
 import { EmptyState } from "@/src/components/EmptyState";
 import { HeaderButton } from "@/src/components/HeaderButton";
-import { Loading } from "@/src/components/Loading";
 import { ReactionBar } from "@/src/components/ReactionBar";
 import { ReplyItem } from "@/src/components/ReplyItem";
 import { confirm, showActionSheet } from "@/src/components/actionSheet";
+import { PressableScale } from "@/src/components/ui/PressableScale";
+import { Skeleton } from "@/src/components/ui/Skeleton";
 import { useCurrentLocation } from "@/src/contexts/LocationContext";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useModerationActions } from "@/src/hooks/useModerationActions";
@@ -35,7 +36,8 @@ import { formatRelativeTime } from "@/src/lib/time";
 import { countChars, validateReplyText } from "@/src/lib/validation";
 import { deletePost, setPostReaction, subscribePost } from "@/src/services/posts";
 import { createReply, deleteReply, setReplyReaction, subscribeReplies } from "@/src/services/replies";
-import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { enterFade, enterPop, enterUp, exitFade, haptic, layoutSpring, springs } from "@/src/motion";
+import { colors, elevation, fontSize, glow, gradients, radius, spacing } from "@/src/theme";
 
 const showError = (title: string) => (error: unknown) => {
   console.warn(title, error);
@@ -177,6 +179,7 @@ export default function PostDetailScreen() {
     setSending(true);
     try {
       await createReply(post.id, draft, profile);
+      haptic.success();
       setDraft("");
     } catch (e) {
       showError("返信できませんでした")(e);
@@ -194,7 +197,7 @@ export default function PostDetailScreen() {
     return (
       <>
         <Stack.Screen options={{ headerLeft: closeButton }} />
-        <Loading />
+        <PostSkeleton />
       </>
     );
   }
@@ -226,53 +229,79 @@ export default function PostDetailScreen() {
   const over = countChars(draft) > REPLY_TEXT_MAX;
 
   const header = (
-    <View style={styles.postCard}>
-      <View style={styles.authorRow}>
-        <Pressable
-          onPress={() => openProfile(post.authorId)}
-          style={styles.authorButton}
-          accessibilityRole="button"
-          accessibilityLabel={`${authorName}のプロフィール`}
-        >
-          <Avatar uri={authorIcon} name={authorName} size={44} />
-          <View style={styles.authorText}>
-            <Text style={styles.authorName} numberOfLines={1}>
-              {authorName}
-              {isMine ? "（あなた）" : ""}
-            </Text>
-            <Text style={styles.meta}>
-              {formatRelativeTime(post.createdAt)}
-              {distance !== null ? `・ここから${formatDistance(distance)}` : ""}
-            </Text>
-          </View>
-        </Pressable>
-        <Pressable onPress={onPostMenu} hitSlop={12} accessibilityRole="button" accessibilityLabel="投稿のメニュー">
-          <Ionicons name="ellipsis-horizontal" size={22} color={colors.textSecondary} />
-        </Pressable>
-      </View>
+    <View>
+      <Animated.View entering={enterUp(0)} style={styles.postCard}>
+        <View style={styles.authorRow}>
+          <PressableScale
+            onPress={() => openProfile(post.authorId)}
+            haptic="select"
+            scaleTo={0.97}
+            style={styles.authorButton}
+            accessibilityRole="button"
+            accessibilityLabel={`${authorName}のプロフィール`}
+          >
+            <Avatar uri={authorIcon} name={authorName} size={48} ring />
+            <View style={styles.authorText}>
+              <Text style={styles.authorName} numberOfLines={1}>
+                {authorName}
+                {isMine ? "（あなた）" : ""}
+              </Text>
+              <View style={styles.metaRow}>
+                <View style={styles.metaChip}>
+                  <Ionicons name="time-outline" size={11} color={colors.textSecondary} />
+                  <Text style={styles.meta}>{formatRelativeTime(post.createdAt)}</Text>
+                </View>
+                {distance !== null && (
+                  <View style={[styles.metaChip, styles.metaChipAccent]}>
+                    <Ionicons name="navigate" size={10} color={colors.primaryDeep} />
+                    <Text style={[styles.meta, styles.metaAccent]}>ここから{formatDistance(distance)}</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          </PressableScale>
+          <PressableScale
+            onPress={onPostMenu}
+            haptic="select"
+            scaleTo={0.85}
+            hitSlop={12}
+            style={styles.menuButton}
+            accessibilityRole="button"
+            accessibilityLabel="投稿のメニュー"
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={colors.textSecondary} />
+          </PressableScale>
+        </View>
 
-      <Text style={styles.postText} selectable>
-        {post.text}
-      </Text>
+        <Text style={styles.postText} selectable>
+          {post.text}
+        </Text>
 
-      {post.imageURL ? (
-        <Image
-          source={{ uri: post.imageURL }}
-          style={[styles.postImage, { aspectRatio: imageRatio }]}
-          contentFit="cover"
-          transition={200}
-          onLoad={(e) => {
-            if (e.source.width && e.source.height) setImageRatio(Math.max(0.6, e.source.width / e.source.height));
-          }}
-          accessibilityLabel="投稿の写真"
-        />
-      ) : null}
+        {post.imageURL ? (
+          <Animated.View entering={enterFade(120)} style={styles.imageFrame}>
+            <Image
+              source={{ uri: post.imageURL }}
+              style={[styles.postImage, { aspectRatio: imageRatio }]}
+              contentFit="cover"
+              transition={300}
+              onLoad={(e) => {
+                if (e.source.width && e.source.height) setImageRatio(Math.max(0.6, e.source.width / e.source.height));
+              }}
+              accessibilityLabel="投稿の写真"
+            />
+          </Animated.View>
+        ) : null}
 
-      <ReactionBar reactions={post.reactions} uid={uid} blockedUserIds={blockedUserIds} onChange={onPostReaction} />
+        <ReactionBar reactions={post.reactions} uid={uid} blockedUserIds={blockedUserIds} onChange={onPostReaction} />
+      </Animated.View>
 
-      <Text style={styles.repliesTitle}>
-        返信 {visibleReplies.length}件{hiddenCount > 0 ? `（ブロック中の${hiddenCount}件を非表示）` : ""}
-      </Text>
+      <Animated.View entering={enterUp(1)} style={styles.repliesHeader}>
+        <Text style={styles.repliesTitle}>返信</Text>
+        <Animated.View key={visibleReplies.length} entering={enterPop()} style={styles.countPill}>
+          <Text style={styles.countPillText}>{visibleReplies.length}</Text>
+        </Animated.View>
+        {hiddenCount > 0 ? <Text style={styles.hiddenNote}>ブロック中の{hiddenCount}件を非表示</Text> : null}
+      </Animated.View>
     </View>
   );
 
@@ -283,12 +312,13 @@ export default function PostDetailScreen() {
       keyboardVerticalOffset={Platform.OS === "ios" ? 56 : 0}
     >
       <Stack.Screen options={{ headerLeft: closeButton }} />
-      <FlatList
+      <Animated.FlatList
         data={visibleReplies}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={header}
-        renderItem={({ item }) => (
-          <View style={styles.replyWrap}>
+        itemLayoutAnimation={layoutSpring}
+        renderItem={({ item, index }) => (
+          <Animated.View entering={enterUp(index + 2)} exiting={exitFade} style={styles.replyWrap}>
             <ReplyItem
               reply={item}
               uid={uid}
@@ -297,99 +327,203 @@ export default function PostDetailScreen() {
               onMenu={onReplyMenu}
               onAuthorPress={openProfile}
             />
-          </View>
+          </Animated.View>
         )}
-        ListEmptyComponent={<Text style={styles.noReplies}>まだ返信はありません。最初の返信をしてみましょう。</Text>}
+        ListEmptyComponent={
+          <Animated.View entering={enterUp(2)} style={styles.noReplies}>
+            <Text style={styles.noRepliesEmoji}>💬</Text>
+            <Text style={styles.noRepliesText}>まだ返信はありません。最初の返信をしてみましょう。</Text>
+          </Animated.View>
+        }
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
       />
 
       <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, spacing.sm) }]}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="返信を書く"
-          placeholderTextColor={colors.textMuted}
-          style={[styles.input, over && styles.inputOver]}
-          multiline
-          accessibilityLabel="返信の入力欄"
-        />
-        {sending ? (
-          <ActivityIndicator color={colors.primary} style={styles.send} />
-        ) : (
-          <Pressable
-            onPress={send}
-            disabled={!draft.trim() || over}
-            style={({ pressed }) => [styles.send, (!draft.trim() || over) && styles.sendDisabled, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="返信を送信"
-          >
-            <Ionicons name="send" size={18} color={colors.white} />
-          </Pressable>
+        {over && (
+          <Animated.Text entering={enterFade()} exiting={exitFade} style={styles.overText}>
+            返信は{REPLY_TEXT_MAX}文字までです（{countChars(draft)}文字）
+          </Animated.Text>
         )}
+        <View style={styles.inputRow}>
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="返信を書く…"
+            placeholderTextColor={colors.textMuted}
+            selectionColor={colors.primary}
+            cursorColor={colors.primary}
+            style={[styles.input, over && styles.inputOver]}
+            multiline
+            accessibilityLabel="返信の入力欄"
+          />
+          <SendButton sending={sending} enabled={!!draft.trim() && !over} onPress={send} />
+        </View>
       </View>
-      {over && (
-        <Text style={styles.overText}>
-          返信は{REPLY_TEXT_MAX}文字までです（{countChars(draft)}文字）
-        </Text>
-      )}
     </KeyboardAvoidingView>
+  );
+}
+
+/** 送信ボタン。送れる状態になるとポンと大きくなり、グラデーションが灯る */
+function SendButton({ sending, enabled, onPress }: { sending: boolean; enabled: boolean; onPress: () => void }) {
+  const active = useSharedValue(enabled ? 1 : 0);
+  useEffect(() => {
+    active.value = withSpring(enabled ? 1 : 0, springs.bouncy);
+  }, [enabled, active]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.35 + active.value * 0.65,
+    transform: [{ scale: 0.82 + active.value * 0.18 }, { rotate: `${(1 - active.value) * -30}deg` }],
+  }));
+
+  if (sending) return <ActivityIndicator color={colors.primary} style={styles.send} />;
+  return (
+    <PressableScale
+      onPress={onPress}
+      disabled={!enabled}
+      haptic="tap"
+      scaleTo={0.85}
+      accessibilityRole="button"
+      accessibilityLabel="返信を送信"
+      accessibilityState={{ disabled: !enabled }}
+    >
+      <Animated.View style={[styles.send, enabled && glow(colors.primary), style]}>
+        <LinearGradient
+          colors={gradients.brand}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={[StyleSheet.absoluteFill, { borderRadius: 21 }]}
+        />
+        <Ionicons name="arrow-up" size={20} color={colors.white} />
+      </Animated.View>
+    </PressableScale>
+  );
+}
+
+/** 投稿を読み込んでいる間の形だけの表示 */
+function PostSkeleton() {
+  return (
+    <View style={styles.flex}>
+      <View style={[styles.postCard, styles.skeletonCard]}>
+        <View style={styles.authorRow}>
+          <Skeleton width={48} height={48} radius={24} />
+          <View style={styles.skeletonLines}>
+            <Skeleton width="40%" height={14} />
+            <Skeleton width="60%" height={10} />
+          </View>
+        </View>
+        <Skeleton height={16} />
+        <Skeleton width="80%" height={16} />
+        <Skeleton height={180} radius={radius.xl} />
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
   center: { flex: 1, justifyContent: "center", backgroundColor: colors.background },
-  list: { paddingBottom: spacing.xl },
-  postCard: { backgroundColor: colors.surface, padding: spacing.lg, gap: spacing.md, marginBottom: spacing.sm },
+  list: { paddingBottom: spacing.xl, paddingTop: spacing.sm },
+  postCard: {
+    backgroundColor: colors.surface,
+    padding: spacing.lg,
+    gap: spacing.md + 2,
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.lg,
+    borderRadius: radius.xxl,
+    ...elevation.sm,
+  },
+  skeletonCard: { marginTop: spacing.sm },
+  skeletonLines: { flex: 1, gap: spacing.sm },
   authorRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.md },
   authorButton: { flexDirection: "row", alignItems: "center", gap: spacing.md, flex: 1 },
-  authorText: { flex: 1 },
-  authorName: { fontSize: fontSize.md, fontWeight: "700", color: colors.text },
-  meta: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: 2 },
-  postText: { fontSize: fontSize.lg, color: colors.text, lineHeight: 26 },
-  postImage: { width: "100%", borderRadius: radius.lg, backgroundColor: colors.surfaceMuted },
-  repliesTitle: { fontSize: fontSize.sm, fontWeight: "700", color: colors.textSecondary, marginTop: spacing.sm },
-  replyWrap: {
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  noReplies: { textAlign: "center", color: colors.textMuted, fontSize: fontSize.sm, padding: spacing.xl },
-  inputBar: {
+  authorText: { flex: 1, gap: 4 },
+  authorName: { fontSize: fontSize.md + 1, fontWeight: "900", color: colors.text },
+  metaRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs + 2 },
+  metaChip: {
     flexDirection: "row",
-    alignItems: "flex-end",
-    gap: spacing.sm,
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.sm,
-    backgroundColor: colors.surface,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.border,
-  },
-  input: {
-    flex: 1,
-    minHeight: 40,
-    maxHeight: 120,
-    borderRadius: radius.lg,
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: spacing.sm,
+    height: 20,
+    borderRadius: radius.pill,
     backgroundColor: colors.surfaceMuted,
-    paddingHorizontal: spacing.md,
-    paddingTop: 10,
-    paddingBottom: 10,
-    fontSize: fontSize.md,
-    color: colors.text,
   },
-  inputOver: { borderWidth: 1, borderColor: colors.danger },
-  send: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: colors.primary,
+  metaChipAccent: { backgroundColor: colors.primarySoft },
+  meta: { fontSize: fontSize.xs, color: colors.textSecondary, fontWeight: "700" },
+  metaAccent: { color: colors.primaryDeep },
+  menuButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.surfaceMuted,
     alignItems: "center",
     justifyContent: "center",
   },
-  sendDisabled: { backgroundColor: colors.textMuted },
-  pressed: { opacity: 0.7 },
-  overText: { backgroundColor: colors.surface, color: colors.danger, fontSize: fontSize.xs, paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
+  postText: { fontSize: fontSize.lg + 1, color: colors.text, lineHeight: 28, letterSpacing: 0.2 },
+  imageFrame: { borderRadius: radius.xl, ...elevation.md, backgroundColor: colors.surface },
+  postImage: { width: "100%", borderRadius: radius.xl, backgroundColor: colors.surfaceMuted },
+  repliesHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg + 4,
+    marginBottom: spacing.sm,
+  },
+  repliesTitle: { fontSize: fontSize.lg, fontWeight: "900", color: colors.text },
+  countPill: {
+    minWidth: 26,
+    height: 22,
+    paddingHorizontal: spacing.sm,
+    borderRadius: 11,
+    backgroundColor: colors.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  countPillText: { fontSize: fontSize.xs + 1, fontWeight: "900", color: colors.primaryDeep, fontVariant: ["tabular-nums"] },
+  hiddenNote: { fontSize: fontSize.xs, color: colors.textMuted, flexShrink: 1 },
+  replyWrap: {
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.lg,
+    marginHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+    borderRadius: radius.xl,
+    ...elevation.sm,
+  },
+  noReplies: { alignItems: "center", gap: spacing.sm, padding: spacing.xl },
+  noRepliesEmoji: { fontSize: 32 },
+  noRepliesText: { textAlign: "center", color: colors.textMuted, fontSize: fontSize.sm, lineHeight: 20 },
+  inputBar: {
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.sm + 2,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    gap: spacing.xs,
+    ...elevation.lg,
+  },
+  inputRow: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
+  input: {
+    flex: 1,
+    minHeight: 42,
+    maxHeight: 120,
+    borderRadius: 21,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.lg,
+    paddingTop: 11,
+    paddingBottom: 11,
+    fontSize: fontSize.md,
+    color: colors.text,
+    borderWidth: 1.5,
+    borderColor: "transparent",
+  },
+  inputOver: { borderColor: colors.danger },
+  send: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  overText: { color: colors.danger, fontSize: fontSize.xs, fontWeight: "700", paddingHorizontal: spacing.sm },
 });

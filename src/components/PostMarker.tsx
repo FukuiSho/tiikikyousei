@@ -1,3 +1,4 @@
+import { Ionicons } from "@expo/vector-icons";
 import React, { memo, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Marker } from "react-native-maps";
@@ -23,6 +24,7 @@ const snippet = (text: string) => {
  * 地図上の吹き出し。
  * 独自ビューのマーカーを描画し続けると重く、Android では表示が欠けることもあるため、
  * 最初の描画が終わったら tracksViewChanges を切る（内容が変わったときだけ描き直す）。
+ * 同じ理由で、マーカーの中では Reanimated の動きやグラデーション（描画が間に合わず欠けることがある）を使わない。
  */
 function PostMarkerBase({ post, coordinate, reactionCount, isMine, onPress }: Props) {
   const [tracks, setTracks] = useState(true);
@@ -34,6 +36,9 @@ function PostMarkerBase({ post, coordinate, reactionCount, isMine, onPress }: Pr
     return () => clearTimeout(timer);
   }, [text, reactionCount, isMine, post.imageURL]);
 
+  const fg = isMine ? colors.white : colors.text;
+  const sub = isMine ? "rgba(255,255,255,0.85)" : colors.textMuted;
+
   return (
     <Marker
       coordinate={coordinate}
@@ -43,19 +48,29 @@ function PostMarkerBase({ post, coordinate, reactionCount, isMine, onPress }: Pr
       accessibilityLabel={`${post.authorName}の投稿: ${text}`}
     >
       <View style={styles.wrap}>
-        <View style={[styles.bubble, isMine && styles.bubbleMine]}>
-          <Text style={[styles.author, isMine && styles.textMine]} numberOfLines={1}>
-            {isMine ? "あなた" : post.authorName}
-          </Text>
-          <Text style={[styles.text, isMine && styles.textMine]} numberOfLines={2}>
-            {post.imageURL ? "📷 " : ""}
+        <View style={[styles.bubble, isMine ? styles.bubbleMine : styles.bubbleOther]}>
+          <View style={styles.header}>
+            <View style={[styles.dot, { backgroundColor: isMine ? colors.white : colors.primary }]} />
+            <Text style={[styles.author, { color: sub }]} numberOfLines={1}>
+              {isMine ? "あなた" : post.authorName}
+            </Text>
+          </View>
+          <Text style={[styles.text, { color: fg }]} numberOfLines={2}>
             {text}
           </Text>
-          {reactionCount > 0 && (
-            <Text style={[styles.meta, isMine && styles.textMine]}>♥ {reactionCount}</Text>
+          {(post.imageURL || reactionCount > 0) && (
+            <View style={styles.meta}>
+              {post.imageURL ? <Ionicons name="image" size={12} color={sub} /> : null}
+              {reactionCount > 0 && (
+                <View style={[styles.badge, isMine && styles.badgeMine]}>
+                  <Ionicons name="heart" size={10} color={isMine ? colors.white : colors.accent} />
+                  <Text style={[styles.badgeText, isMine && styles.badgeTextMine]}>{reactionCount}</Text>
+                </View>
+              )}
+            </View>
           )}
         </View>
-        <View style={[styles.tail, isMine && styles.tailMine]} />
+        <View style={[styles.tail, { borderTopColor: isMine ? colors.primary : colors.surface }]} />
       </View>
     </Marker>
   );
@@ -64,22 +79,34 @@ function PostMarkerBase({ post, coordinate, reactionCount, isMine, onPress }: Pr
 export const PostMarker = memo(PostMarkerBase);
 
 const styles = StyleSheet.create({
-  wrap: { alignItems: "center", paddingBottom: 2 },
+  wrap: { alignItems: "center", paddingBottom: 3, paddingHorizontal: 3 },
   bubble: {
-    maxWidth: 180,
-    minWidth: 64,
-    backgroundColor: colors.surface,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs + 2,
-    borderWidth: 1,
-    borderColor: colors.border,
+    maxWidth: 190,
+    minWidth: 72,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.sm + 4,
+    paddingVertical: spacing.sm,
+    gap: 2,
   },
-  bubbleMine: { backgroundColor: colors.primary, borderColor: colors.primary },
-  author: { fontSize: fontSize.xs, color: colors.textMuted, fontWeight: "700" },
-  text: { fontSize: fontSize.sm, color: colors.text, lineHeight: 18 },
-  meta: { fontSize: fontSize.xs, color: colors.accent, marginTop: 2, fontWeight: "700" },
-  textMine: { color: colors.white },
+  bubbleOther: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  bubbleMine: { backgroundColor: colors.primary },
+  header: { flexDirection: "row", alignItems: "center", gap: 5 },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  author: { fontSize: fontSize.xs, fontWeight: "800", flexShrink: 1 },
+  text: { fontSize: fontSize.sm, lineHeight: 18, fontWeight: "600" },
+  meta: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: 2 },
+  badge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 6,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.accentSoft,
+  },
+  badgeMine: { backgroundColor: "rgba(255,255,255,0.22)" },
+  badgeText: { fontSize: 10, fontWeight: "800", color: colors.accent },
+  badgeTextMine: { color: colors.white },
   tail: {
     width: 0,
     height: 0,
@@ -88,8 +115,6 @@ const styles = StyleSheet.create({
     borderTopWidth: 9,
     borderLeftColor: "transparent",
     borderRightColor: "transparent",
-    borderTopColor: colors.surface,
     marginTop: -1,
   },
-  tailMine: { borderTopColor: colors.primary },
 });

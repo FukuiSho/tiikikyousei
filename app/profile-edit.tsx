@@ -1,7 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { Stack, useRouter } from "expo-router";
 import React, { useState } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Avatar } from "@/src/components/Avatar";
@@ -11,6 +13,7 @@ import { HeaderButton } from "@/src/components/HeaderButton";
 import { SelectField } from "@/src/components/SelectField";
 import { TextField } from "@/src/components/TextField";
 import { showActionSheet } from "@/src/components/actionSheet";
+import { PressableScale } from "@/src/components/ui/PressableScale";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useAsyncAction } from "@/src/hooks/useAsyncAction";
 import {
@@ -29,12 +32,23 @@ import {
   validateSelfIntroduction,
   validateWorries,
 } from "@/src/lib/validation";
+import { enterPop, enterUp } from "@/src/motion";
 import { chooseImageSource, deleteImage, pickImage, PickedImage, uploadImage } from "@/src/services/images";
 import { updateProfile } from "@/src/services/users";
-import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { colors, elevation, fontSize, gradients, radius, spacing } from "@/src/theme";
 
 /** アイコンの変更内容: そのまま / 新しい画像 / 削除 */
 type IconChange = { kind: "keep" } | { kind: "new"; image: PickedImage } | { kind: "remove" };
+
+/** カードの上に置く小さな見出し */
+function SectionHeader({ icon, title }: { icon: keyof typeof Ionicons.glyphMap; title: string }) {
+  return (
+    <View style={styles.sectionHeader}>
+      <Ionicons name={icon} size={14} color={colors.textMuted} />
+      <Text style={styles.sectionTitle}>{title}</Text>
+    </View>
+  );
+}
 
 export default function ProfileEditScreen() {
   const { uid, profile } = useReadySession();
@@ -129,7 +143,9 @@ export default function ProfileEditScreen() {
     >
       <Stack.Screen
         options={{
-          headerLeft: () => <HeaderButton title="キャンセル" accessibilityLabel="編集をやめる" onPress={() => router.back()} />,
+          headerLeft: () => (
+            <HeaderButton title="キャンセル" variant="plain" accessibilityLabel="編集をやめる" onPress={() => router.back()} />
+          ),
           headerRight: () => <HeaderButton title="保存" accessibilityLabel="保存する" onPress={save} disabled={busy} />,
         }}
       />
@@ -137,89 +153,139 @@ export default function ProfileEditScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xxl }]}
         keyboardShouldPersistTaps="handled"
       >
-        <Pressable onPress={changeIcon} style={styles.avatar} accessibilityRole="button" accessibilityLabel="アイコンを変更">
-          <Avatar uri={iconPreview} name={displayName} size={96} />
-          <View style={styles.avatarBadge}>
-            <Ionicons name="camera" size={16} color={colors.white} />
+        <Animated.View entering={enterPop()} style={styles.avatarArea}>
+          <PressableScale
+            onPress={changeIcon}
+            scaleTo={0.94}
+            style={styles.avatarButton}
+            accessibilityRole="button"
+            accessibilityLabel="アイコンを変更"
+          >
+            <View>
+              <Avatar uri={iconPreview} name={displayName} size={112} ring />
+              <View style={styles.avatarBadge}>
+                <LinearGradient
+                  colors={gradients.brand}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={[StyleSheet.absoluteFill, styles.badgeShape]}
+                />
+                <Ionicons name="camera" size={16} color={colors.white} />
+              </View>
+            </View>
+            <Text style={styles.avatarHint}>アイコンを変更</Text>
+          </PressableScale>
+        </Animated.View>
+
+        <Animated.View entering={enterUp(1)} style={styles.group}>
+          <SectionHeader icon="person-outline" title="基本" />
+          <View style={styles.card}>
+            <TextField
+              label="ニックネーム"
+              value={displayName}
+              onChangeText={setDisplayName}
+              limit={DISPLAY_NAME_MAX}
+              error={submitted ? errors.displayName : null}
+            />
+            <TextField
+              label="ひとこと"
+              value={oneMessage}
+              onChangeText={setOneMessage}
+              limit={ONE_MESSAGE_MAX}
+              placeholder="例: 朝の散歩仲間を探しています"
+              error={submitted ? errors.oneMessage : null}
+            />
           </View>
-        </Pressable>
+        </Animated.View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>基本</Text>
-          <TextField
-            label="ニックネーム"
-            value={displayName}
-            onChangeText={setDisplayName}
-            limit={DISPLAY_NAME_MAX}
-            error={submitted ? errors.displayName : null}
-          />
-          <TextField
-            label="ひとこと"
-            value={oneMessage}
-            onChangeText={setOneMessage}
-            limit={ONE_MESSAGE_MAX}
-            placeholder="例: 朝の散歩仲間を探しています"
-            error={submitted ? errors.oneMessage : null}
-          />
-        </View>
+        <Animated.View entering={enterUp(2)} style={styles.group}>
+          <SectionHeader icon="sparkles-outline" title="詳しいプロフィール（任意）" />
+          <View style={styles.card}>
+            <View style={styles.notice}>
+              <Ionicons name="eye-outline" size={16} color={colors.primaryDeep} />
+              <Text style={styles.noticeText}>入力した項目は、あなたのプロフィールを開いた人に表示されます。</Text>
+            </View>
+            <TextField
+              label="自己紹介"
+              value={selfIntroduction}
+              onChangeText={setSelfIntroduction}
+              limit={SELF_INTRODUCTION_MAX}
+              multiline
+              error={submitted ? errors.selfIntroduction : null}
+            />
+            <TextField
+              label="興味・趣味タグ"
+              value={tagsText}
+              onChangeText={setTagsText}
+              placeholder="例: 散歩、カフェ、子育て"
+              hint={`読点・カンマ・空白で区切って${TAG_MAX_COUNT}個まで${tags.length > 0 ? `（${tags.map((t) => `#${t}`).join(" ")}）` : ""}`}
+            />
+            <SelectField label="性別" value={gender} options={GENDER_OPTIONS} onChange={setGender} />
+            <SelectField label="血液型" value={bloodType} options={BLOOD_TYPE_OPTIONS} onChange={setBloodType} />
+            <BirthdayField value={birthday} onChange={setBirthday} />
+            <SelectField label="出身地" value={hometown} options={PREFECTURES} onChange={setHometown} />
+            <TextField
+              label="いまの悩み"
+              value={worries}
+              onChangeText={setWorries}
+              limit={WORRIES_MAX}
+              multiline
+              placeholder="近所の人に相談したいことなど"
+              error={submitted ? errors.worries : null}
+            />
+          </View>
+        </Animated.View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>詳しいプロフィール（任意）</Text>
-          <Text style={styles.sectionNote}>入力した項目は、あなたのプロフィールを開いた人に表示されます。</Text>
-          <TextField
-            label="自己紹介"
-            value={selfIntroduction}
-            onChangeText={setSelfIntroduction}
-            limit={SELF_INTRODUCTION_MAX}
-            multiline
-            error={submitted ? errors.selfIntroduction : null}
-          />
-          <TextField
-            label="興味・趣味タグ"
-            value={tagsText}
-            onChangeText={setTagsText}
-            placeholder="例: 散歩、カフェ、子育て"
-            hint={`読点・カンマ・空白で区切って${TAG_MAX_COUNT}個まで${tags.length > 0 ? `（${tags.map((t) => `#${t}`).join(" ")}）` : ""}`}
-          />
-          <SelectField label="性別" value={gender} options={GENDER_OPTIONS} onChange={setGender} />
-          <SelectField label="血液型" value={bloodType} options={BLOOD_TYPE_OPTIONS} onChange={setBloodType} />
-          <BirthdayField value={birthday} onChange={setBirthday} />
-          <SelectField label="出身地" value={hometown} options={PREFECTURES} onChange={setHometown} />
-          <TextField
-            label="いまの悩み"
-            value={worries}
-            onChangeText={setWorries}
-            limit={WORRIES_MAX}
-            multiline
-            placeholder="近所の人に相談したいことなど"
-            error={submitted ? errors.worries : null}
-          />
-        </View>
-
-        <Button title="保存する" onPress={save} loading={busy} />
+        <Animated.View entering={enterUp(3)}>
+          <Button title="保存する" icon="checkmark" onPress={save} loading={busy} />
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
+const BADGE = 36;
+
 const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.lg, gap: spacing.lg },
-  avatar: { alignSelf: "center" },
+  content: { padding: spacing.lg, gap: spacing.xl },
+  avatarArea: { alignItems: "center", marginTop: spacing.sm },
+  avatarButton: { alignItems: "center", gap: spacing.sm },
   avatarBadge: {
     position: "absolute",
     right: 0,
-    bottom: 0,
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: colors.primary,
+    bottom: 2,
+    width: BADGE,
+    height: BADGE,
+    borderRadius: BADGE / 2,
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 2,
+    borderWidth: 3,
     borderColor: colors.background,
   },
-  section: { backgroundColor: colors.surface, borderRadius: radius.xl, padding: spacing.lg, gap: spacing.lg },
-  sectionTitle: { fontSize: fontSize.md, fontWeight: "700", color: colors.text },
-  sectionNote: { fontSize: fontSize.xs, color: colors.textMuted, marginTop: -spacing.sm },
+  badgeShape: { borderRadius: BADGE / 2 },
+  avatarHint: { fontSize: fontSize.sm, fontWeight: "700", color: colors.primary },
+  group: { gap: spacing.sm },
+  sectionHeader: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2, marginLeft: spacing.sm },
+  sectionTitle: { fontSize: fontSize.sm, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.4 },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.hairline,
+    padding: spacing.lg,
+    gap: spacing.lg,
+    ...elevation.sm,
+  },
+  notice: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: spacing.sm,
+    backgroundColor: colors.primarySoft,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+  },
+  noticeText: { flex: 1, fontSize: fontSize.xs + 1, color: colors.primaryDeep, lineHeight: 18 },
 });

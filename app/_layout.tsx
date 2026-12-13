@@ -13,6 +13,9 @@ import { colors, fontSize } from "@/src/theme";
 
 SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
+/** 下から重なる画面。Android でも下から滑り込ませ、iOS はカード型のモーダルになる */
+const MODAL = { presentation: "modal", animation: "slide_from_bottom" } as const;
+
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -41,12 +44,16 @@ function RootNavigator() {
       {ready && <EncounterTracker />}
       <Stack
         screenOptions={{
-          headerTintColor: colors.primary,
-          headerTitleStyle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
-          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.primaryDeep,
+          headerTitleStyle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.text },
+          headerStyle: { backgroundColor: colors.background },
           headerShadowVisible: false,
           headerBackTitle: "戻る",
           contentStyle: { backgroundColor: colors.background },
+          // iOS と同じ横からのスライドを Android でも使い、端末間で手触りを揃える
+          animation: "ios_from_right",
+          gestureEnabled: true,
+          fullScreenGestureEnabled: true,
         }}
       >
         {/* 起動時の振り分け（読み込み中・エラー表示もここ） */}
@@ -60,15 +67,15 @@ function RootNavigator() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: "fade" }} />
           <Stack.Screen
             name="compose"
-            options={{ presentation: "modal", title: "投稿する", gestureEnabled: Platform.OS === "ios" }}
+            options={{ ...MODAL, title: "投稿する", gestureEnabled: Platform.OS === "ios" }}
           />
-          <Stack.Screen name="post/[id]" options={{ presentation: "modal", title: "投稿" }} />
+          <Stack.Screen name="post/[id]" options={{ ...MODAL, title: "投稿" }} />
           <Stack.Screen name="user/[id]" options={{ title: "プロフィール" }} />
-          <Stack.Screen name="profile-edit" options={{ presentation: "modal", title: "プロフィールを編集" }} />
+          <Stack.Screen name="profile-edit" options={{ ...MODAL, title: "プロフィールを編集" }} />
           <Stack.Screen name="settings" options={{ title: "設定" }} />
         </Stack.Protected>
 
-        <Stack.Screen name="terms" options={{ title: "利用規約とガイドライン", presentation: "modal" }} />
+        <Stack.Screen name="terms" options={{ ...MODAL, title: "利用規約とガイドライン" }} />
         <Stack.Screen name="+not-found" options={{ title: "ページが見つかりません" }} />
       </Stack>
       <StatusBar style="dark" />

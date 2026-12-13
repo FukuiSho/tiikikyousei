@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import { useUserProfile } from "../hooks/useUserProfile";
 import type { Reply } from "../lib/models";
@@ -9,6 +9,7 @@ import { formatRelativeTime } from "../lib/time";
 import { colors, fontSize, HIT_SLOP, spacing } from "../theme";
 import { Avatar } from "./Avatar";
 import { ReactionBar } from "./ReactionBar";
+import { PressableScale } from "./ui/PressableScale";
 
 type Props = {
   reply: Reply;
@@ -27,9 +28,15 @@ export function ReplyItem({ reply, uid, blockedUserIds, onReaction, onMenu, onAu
 
   return (
     <View style={styles.wrap}>
-      <Pressable onPress={() => onAuthorPress(reply.authorId)} accessibilityRole="button" accessibilityLabel={`${name}のプロフィール`}>
-        <Avatar uri={icon} name={name} size={32} />
-      </Pressable>
+      <PressableScale
+        onPress={() => onAuthorPress(reply.authorId)}
+        haptic="select"
+        scaleTo={0.9}
+        accessibilityRole="button"
+        accessibilityLabel={`${name}のプロフィール`}
+      >
+        <Avatar uri={icon} name={name} size={36} />
+      </PressableScale>
       <View style={styles.body}>
         <View style={styles.header}>
           <Text style={styles.name} numberOfLines={1}>
@@ -37,15 +44,17 @@ export function ReplyItem({ reply, uid, blockedUserIds, onReaction, onMenu, onAu
             {reply.authorId === uid ? "（あなた）" : ""}
           </Text>
           <Text style={styles.time}>{formatRelativeTime(reply.createdAt)}</Text>
-          <Pressable
+          <PressableScale
             onPress={() => onMenu(reply)}
             hitSlop={HIT_SLOP}
+            haptic="select"
+            scaleTo={0.85}
             accessibilityRole="button"
             accessibilityLabel="返信のメニュー"
             style={styles.menu}
           >
-            <Ionicons name="ellipsis-horizontal" size={18} color={colors.textMuted} />
-          </Pressable>
+            <Ionicons name="ellipsis-horizontal" size={16} color={colors.textMuted} />
+          </PressableScale>
         </View>
         <Text style={styles.text} selectable>
           {reply.text}
@@ -63,11 +72,19 @@ export function ReplyItem({ reply, uid, blockedUserIds, onReaction, onMenu, onAu
 }
 
 const styles = StyleSheet.create({
-  wrap: { flexDirection: "row", gap: spacing.md, paddingVertical: spacing.md },
+  wrap: { flexDirection: "row", gap: spacing.md, paddingVertical: spacing.md + 2 },
   body: { flex: 1, gap: spacing.sm },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  name: { fontSize: fontSize.sm, fontWeight: "700", color: colors.text, flexShrink: 1 },
-  time: { fontSize: fontSize.xs, color: colors.textMuted },
-  menu: { marginLeft: "auto", padding: 2 },
-  text: { fontSize: fontSize.md, color: colors.text, lineHeight: 22 },
+  name: { fontSize: fontSize.sm + 1, fontWeight: "800", color: colors.text, flexShrink: 1 },
+  time: { fontSize: fontSize.xs, color: colors.textMuted, fontWeight: "600" },
+  menu: {
+    marginLeft: "auto",
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.surfaceMuted,
+  },
+  text: { fontSize: fontSize.md, color: colors.text, lineHeight: 23 },
 });

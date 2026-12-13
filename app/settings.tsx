@@ -2,24 +2,56 @@ import Constants from "expo-constants";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { Avatar } from "@/src/components/Avatar";
 import { Button } from "@/src/components/Button";
 import { confirm } from "@/src/components/actionSheet";
+import { PressableScale } from "@/src/components/ui/PressableScale";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useModerationActions } from "@/src/hooks/useModerationActions";
 import { useUserProfile } from "@/src/hooks/useUserProfile";
+import { enterFade, enterUp, exitFade, haptic, layoutSpring } from "@/src/motion";
 import { deleteAccount } from "@/src/services/account";
 import { setEncounterEnabled } from "@/src/services/users";
-import { colors, fontSize, radius, spacing } from "@/src/theme";
+import { colors, elevation, fontSize, MIN_TOUCH, radius, spacing } from "@/src/theme";
+
+type IconName = keyof typeof Ionicons.glyphMap;
+
+/** 行の左に置く角丸のアイコン */
+function IconBubble({ name, tone = "primary" }: { name: IconName; tone?: "primary" | "muted" | "danger" }) {
+  const palette = {
+    primary: { bg: colors.primarySoft, fg: colors.primary },
+    muted: { bg: colors.surfaceMuted, fg: colors.textSecondary },
+    danger: { bg: colors.dangerSoft, fg: colors.danger },
+  }[tone];
+  return (
+    <View style={[styles.bubble, { backgroundColor: palette.bg }]}>
+      <Ionicons name={name} size={18} color={palette.fg} />
+    </View>
+  );
+}
+
+/** 見出しとカードのまとまり。順番にふわっと出す */
+function Section({ index, icon, title, children }: { index: number; icon: IconName; title: string; children: React.ReactNode }) {
+  return (
+    <Animated.View entering={enterUp(index)} style={styles.group}>
+      <View style={styles.sectionHeader}>
+        <Ionicons name={icon} size={14} color={colors.textMuted} />
+        <Text style={styles.sectionTitle}>{title}</Text>
+      </View>
+      <View style={styles.card}>{children}</View>
+    </Animated.View>
+  );
+}
 
 function BlockedRow({ uid, onUnblock }: { uid: string; onUnblock: () => void }) {
   const profile = useUserProfile(uid);
   const name = profile?.displayName ?? (profile === null ? "退会したユーザー" : "読み込み中…");
   return (
     <View style={styles.blockedRow}>
-      <Avatar uri={profile?.iconURL} name={profile?.displayName} size={36} />
+      <Avatar uri={profile?.iconURL} name={profile?.displayName} size={38} />
       <Text style={styles.blockedName} numberOfLines={1}>
         {name}
       </Text>
@@ -69,74 +101,127 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
-      <Text style={styles.sectionTitle}>すれ違い</Text>
-      <View style={styles.card}>
-        <View style={styles.switchRow}>
-          <View style={styles.switchText}>
-            <Text style={styles.itemTitle}>すれ違い機能</Text>
-            <Text style={styles.itemNote}>
-              オンの間は、アプリを開いているときだけ、おおよその現在地（約10m単位）を近くの利用者との照合に使います。
-              アプリを閉じるかオフにすると、公開していた現在地は削除されます。
-            </Text>
-          </View>
+      <Section index={0} icon="walk-outline" title="すれ違い">
+        <View style={styles.row}>
+          <IconBubble name="walk" tone={settings.encounterEnabled ? "primary" : "muted"} />
+          <Text style={[styles.itemTitle, styles.grow]}>すれ違い機能</Text>
           <Switch
             value={settings.encounterEnabled}
-            onValueChange={toggleEncounter}
+            onValueChange={(enabled) => {
+              haptic.select();
+              toggleEncounter(enabled);
+            }}
             disabled={toggling}
             trackColor={{ true: colors.primary, false: colors.border }}
+            ios_backgroundColor={colors.border}
             accessibilityLabel="すれ違い機能"
           />
         </View>
-      </View>
+        <Text style={[styles.itemNote, styles.indentedNote]}>
+          オンの間は、アプリを開いているときだけ、おおよその現在地（約10m単位）を近くの利用者との照合に使います。
+          アプリを閉じるかオフにすると、公開していた現在地は削除されます。
+        </Text>
+      </Section>
 
-      <Text style={styles.sectionTitle}>ブロック中のユーザー</Text>
-      <View style={styles.card}>
+      <Section index={1} icon="hand-left-outline" title="ブロック中のユーザー">
         {settings.blockedUserIds.length === 0 ? (
-          <Text style={styles.itemNote}>ブロックしているユーザーはいません。</Text>
+          <Animated.View entering={enterFade()} style={styles.row}>
+            <IconBubble name="shield-checkmark-outline" tone="muted" />
+            <Text style={[styles.itemNote, styles.grow]}>ブロックしているユーザーはいません。</Text>
+          </Animated.View>
         ) : (
-          settings.blockedUserIds.map((blockedUid) => (
-            <BlockedRow key={blockedUid} uid={blockedUid} onUnblock={() => unblock(blockedUid)} />
+          settings.blockedUserIds.map((blockedUid, i) => (
+            <Animated.View
+              key={blockedUid}
+              entering={enterFade()}
+              exiting={exitFade}
+              layout={layoutSpring}
+              style={i > 0 ? styles.divided : undefined}
+            >
+              <BlockedRow uid={blockedUid} onUnblock={() => unblock(blockedUid)} />
+            </Animated.View>
           ))
         )}
-      </View>
+      </Section>
 
-      <Text style={styles.sectionTitle}>このアプリについて</Text>
-      <View style={styles.card}>
-        <Pressable
+      <Section index={2} icon="information-circle-outline" title="このアプリについて">
+        <PressableScale
           onPress={() => router.push("/terms")}
-          style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
+          haptic="select"
+          scaleTo={0.98}
+          style={styles.row}
           accessibilityRole="button"
         >
-          <Text style={styles.itemTitle}>利用規約とガイドライン</Text>
+          <IconBubble name="document-text-outline" />
+          <Text style={[styles.itemTitle, styles.grow]}>利用規約とガイドライン</Text>
           <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-        </Pressable>
-        <View style={styles.linkRow}>
-          <Text style={styles.itemTitle}>バージョン</Text>
-          <Text style={styles.itemNote}>{Constants.expoConfig?.version ?? "-"}</Text>
+        </PressableScale>
+        <View style={[styles.row, styles.divided]}>
+          <IconBubble name="pricetag-outline" tone="muted" />
+          <Text style={[styles.itemTitle, styles.grow]}>バージョン</Text>
+          <Text style={styles.version}>{Constants.expoConfig?.version ?? "-"}</Text>
         </View>
-      </View>
+      </Section>
 
-      <Text style={styles.sectionTitle}>アカウント</Text>
-      <View style={styles.card}>
-        <Text style={styles.itemNote}>
-          この端末の匿名アカウントです。アプリを削除したり端末を変えたりすると、同じアカウントには戻れません。
-        </Text>
-        <Button title="アカウントを削除" icon="trash-outline" variant="danger" onPress={removeAccount} loading={deleting} />
-      </View>
+      <Section index={3} icon="person-circle-outline" title="アカウント">
+        <View style={styles.accountBody}>
+          <View style={styles.accountNote}>
+            <IconBubble name="warning-outline" tone="danger" />
+            <Text style={[styles.itemNote, styles.grow]}>
+              この端末の匿名アカウントです。アプリを削除したり端末を変えたりすると、同じアカウントには戻れません。
+            </Text>
+          </View>
+          <Button title="アカウントを削除" icon="trash-outline" variant="danger" onPress={removeAccount} loading={deleting} />
+        </View>
+      </Section>
     </ScrollView>
   );
 }
 
+const BUBBLE = 34;
+
 const styles = StyleSheet.create({
-  content: { padding: spacing.lg, gap: spacing.sm, paddingBottom: spacing.xxl },
-  sectionTitle: { fontSize: fontSize.sm, fontWeight: "700", color: colors.textSecondary, marginTop: spacing.md, marginLeft: spacing.xs },
-  card: { backgroundColor: colors.surface, borderRadius: radius.lg, padding: spacing.lg, gap: spacing.md },
-  switchRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  switchText: { flex: 1, gap: spacing.xs },
-  itemTitle: { fontSize: fontSize.md, color: colors.text, fontWeight: "600" },
+  content: { padding: spacing.lg, gap: spacing.xl, paddingBottom: spacing.xxl * 2 },
+  group: { gap: spacing.sm },
+  sectionHeader: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2, marginLeft: spacing.sm },
+  sectionTitle: { fontSize: fontSize.sm, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.4 },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.hairline,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.xs,
+    ...elevation.sm,
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    minHeight: MIN_TOUCH + 12,
+    paddingVertical: spacing.sm,
+  },
+  divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  grow: { flex: 1 },
+  bubble: {
+    width: BUBBLE,
+    height: BUBBLE,
+    borderRadius: radius.md - 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  itemTitle: { fontSize: fontSize.md, color: colors.text, fontWeight: "700" },
   itemNote: { fontSize: fontSize.sm, color: colors.textSecondary, lineHeight: 20 },
-  blockedRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  blockedName: { flex: 1, fontSize: fontSize.md, color: colors.text },
-  linkRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 36 },
-  pressed: { opacity: 0.7 },
+  indentedNote: { marginLeft: BUBBLE + spacing.md, paddingBottom: spacing.md },
+  version: { fontSize: fontSize.sm, color: colors.textMuted, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  blockedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    minHeight: MIN_TOUCH + 16,
+    paddingVertical: spacing.sm,
+  },
+  blockedName: { flex: 1, fontSize: fontSize.md, fontWeight: "600", color: colors.text },
+  accountBody: { gap: spacing.lg, paddingVertical: spacing.md },
+  accountNote: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
 });

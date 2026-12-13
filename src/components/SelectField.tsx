@@ -1,9 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useState } from "react";
-import { FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FlatList, StyleSheet, Text, View } from "react-native";
+import Animated from "react-native-reanimated";
 
+import { enterPop } from "../motion";
 import { colors, fontSize, MIN_TOUCH, radius, spacing } from "../theme";
+import { PressableScale } from "./ui/PressableScale";
+import { Sheet } from "./ui/Sheet";
 
 type Props = {
   label: string;
@@ -13,10 +16,9 @@ type Props = {
   placeholder?: string;
 };
 
-/** 選択肢から 1 つ選ぶ入力欄（未設定に戻すこともできる） */
+/** 選択肢から 1 つ選ぶ入力欄（未設定に戻すこともできる）。下から出るシートで選ぶ */
 export function SelectField({ label, value, options, onChange, placeholder = "未設定" }: Props) {
   const [open, setOpen] = useState(false);
-  const insets = useSafeAreaInsets();
 
   const select = (next: string | null) => {
     onChange(next);
@@ -26,91 +28,83 @@ export function SelectField({ label, value, options, onChange, placeholder = "�
   return (
     <View style={styles.wrap}>
       <Text style={styles.label}>{label}</Text>
-      <Pressable
+      <PressableScale
         onPress={() => setOpen(true)}
+        haptic="select"
+        scaleTo={0.98}
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${value ?? placeholder}`}
-        style={({ pressed }) => [styles.field, pressed && styles.pressed]}
+        style={styles.field}
       >
         <Text style={[styles.value, !value && styles.placeholder]}>{value ?? placeholder}</Text>
         <Ionicons name="chevron-down" size={18} color={colors.textMuted} />
-      </Pressable>
+      </PressableScale>
 
-      <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)} accessibilityLabel="閉じる" />
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.md }]}>
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sheetTitle}>{label}</Text>
-            <Pressable onPress={() => setOpen(false)} accessibilityRole="button" accessibilityLabel="閉じる" hitSlop={12}>
-              <Ionicons name="close" size={24} color={colors.textSecondary} />
-            </Pressable>
-          </View>
-          <FlatList
-            data={[null, ...options]}
-            keyExtractor={(item) => item ?? "__none__"}
-            renderItem={({ item }) => {
-              const selected = item === value;
-              return (
-                <Pressable
-                  onPress={() => select(item)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [styles.option, pressed && styles.pressed]}
-                >
-                  <Text style={[styles.optionText, !item && styles.placeholder, selected && styles.selectedText]}>
-                    {item ?? placeholder}
-                  </Text>
-                  {selected && <Ionicons name="checkmark" size={20} color={colors.primary} />}
-                </Pressable>
-              );
-            }}
-          />
-        </View>
-      </Modal>
+      <Sheet visible={open} onClose={() => setOpen(false)} title={label}>
+        <FlatList
+          data={[null, ...options]}
+          keyExtractor={(item) => item ?? "__none__"}
+          style={styles.listBox}
+          contentContainerStyle={styles.list}
+          initialScrollIndex={Math.max(0, options.indexOf(value ?? "") + 1 - 3)}
+          getItemLayout={(_, index) => ({ length: ROW, offset: ROW * index, index })}
+          renderItem={({ item }) => {
+            const selected = item === value;
+            return (
+              <PressableScale
+                onPress={() => select(item)}
+                haptic="select"
+                scaleTo={0.98}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                style={[styles.option, selected && styles.optionSelected]}
+              >
+                <Text style={[styles.optionText, !item && styles.placeholder, selected && styles.selectedText]}>
+                  {item ?? placeholder}
+                </Text>
+                {selected && (
+                  <Animated.View entering={enterPop()}>
+                    <Ionicons name="checkmark-circle" size={22} color={colors.primary} />
+                  </Animated.View>
+                )}
+              </PressableScale>
+            );
+          }}
+        />
+      </Sheet>
     </View>
   );
 }
 
+const ROW = MIN_TOUCH + 8;
+
 const styles = StyleSheet.create({
-  wrap: { gap: spacing.xs },
-  label: { fontSize: fontSize.sm, fontWeight: "700", color: colors.textSecondary },
+  wrap: { gap: spacing.xs + 2 },
+  label: { fontSize: fontSize.sm, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.2 },
   field: {
-    minHeight: 48,
-    borderWidth: 1,
+    minHeight: 50,
+    borderWidth: 1.5,
     borderColor: colors.border,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    paddingHorizontal: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceMuted,
+    paddingHorizontal: spacing.md + 2,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   value: { fontSize: fontSize.md, color: colors.text },
   placeholder: { color: colors.textMuted },
-  pressed: { opacity: 0.7 },
-  backdrop: { flex: 1, backgroundColor: colors.overlay },
-  sheet: {
-    maxHeight: "60%",
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-  },
-  sheetHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border,
-  },
-  sheetTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
+  listBox: { flexGrow: 0, flexShrink: 1 },
+  list: { paddingHorizontal: spacing.md },
   option: {
-    minHeight: MIN_TOUCH + 4,
-    paddingHorizontal: spacing.lg,
+    height: ROW,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
+  optionSelected: { backgroundColor: colors.primarySoft },
   optionText: { fontSize: fontSize.md, color: colors.text },
-  selectedText: { color: colors.primary, fontWeight: "700" },
+  selectedText: { color: colors.primaryDeep, fontWeight: "800" },
 });

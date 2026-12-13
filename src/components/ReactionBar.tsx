@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
-import React, { useState } from "react";
-import { Image, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Image, StyleSheet, Text, View } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring } from "react-native-reanimated";
 
 import {
   myReaction,
@@ -12,8 +12,11 @@ import {
   summarizeReactions,
   toggleReaction,
 } from "../lib/reactions";
-import { colors, fontSize, radius, shadow, spacing } from "../theme";
+import { enterDown, enterPop, exitPop, haptic, layoutSpring, springs } from "../motion";
+import { colors, fontSize, radius, spacing } from "../theme";
 import { reactionImages } from "./reactionImages";
+import { PressableScale } from "./ui/PressableScale";
+import { Sheet } from "./ui/Sheet";
 
 type Props = {
   reactions: ReactionMap;
@@ -32,68 +35,115 @@ export function ReactionBar({ reactions, uid, blockedUserIds, onChange, small }:
   const iconSize = small ? 16 : 20;
 
   const choose = (type: ReactionType) => {
-    Haptics.selectionAsync().catch(() => undefined);
-    onChange(toggleReaction(mine, type));
+    const next = toggleReaction(mine, type);
+    if (next) haptic.medium();
+    else haptic.select();
+    onChange(next);
   };
 
   return (
-    <View style={styles.row}>
-      {summary.map(({ type, count }) => {
-        const active = mine === type;
-        return (
-          <Pressable
-            key={type}
-            onPress={() => choose(type)}
-            accessibilityRole="button"
-            accessibilityLabel={`${REACTION_LABELS[type]} ${count}件${active ? "（自分も選択中）" : ""}`}
-            style={({ pressed }) => [
-              styles.chip,
-              small && styles.chipSmall,
-              active && styles.chipActive,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Image source={reactionImages[type]} style={{ width: iconSize, height: iconSize }} />
-            <Text style={[styles.count, active && styles.countActive]}>{count}</Text>
-          </Pressable>
-        );
-      })}
-      <Pressable
-        onPress={() => setPickerOpen(true)}
-        accessibilityRole="button"
-        accessibilityLabel="リアクションを選ぶ"
-        style={({ pressed }) => [styles.chip, small && styles.chipSmall, styles.addChip, pressed && styles.pressed]}
-      >
-        <Ionicons name="happy-outline" size={iconSize - 2} color={colors.textSecondary} />
-        <Ionicons name="add" size={12} color={colors.textSecondary} />
-      </Pressable>
+    <Animated.View style={styles.row} layout={layoutSpring}>
+      {summary.map(({ type, count }) => (
+        <Chip
+          key={type}
+          type={type}
+          count={count}
+          active={mine === type}
+          small={small}
+          iconSize={iconSize}
+          onPress={() => choose(type)}
+        />
+      ))}
+      <Animated.View layout={layoutSpring}>
+        <PressableScale
+          onPress={() => setPickerOpen(true)}
+          haptic="select"
+          scaleTo={0.88}
+          accessibilityRole="button"
+          accessibilityLabel="リアクションを選ぶ"
+          style={[styles.chip, small && styles.chipSmall, styles.addChip]}
+        >
+          <Ionicons name="happy-outline" size={iconSize - 2} color={colors.textSecondary} />
+          <Ionicons name="add" size={12} color={colors.textSecondary} />
+        </PressableScale>
+      </Animated.View>
 
-      <Modal visible={pickerOpen} transparent animationType="fade" onRequestClose={() => setPickerOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setPickerOpen(false)} accessibilityLabel="閉じる">
-          <View style={styles.picker}>
-            <Text style={styles.pickerTitle}>リアクションを選ぶ</Text>
-            <View style={styles.grid}>
-              {REACTION_TYPES.map((type) => (
-                <Pressable
-                  key={type}
+      <Sheet visible={pickerOpen} onClose={() => setPickerOpen(false)} title="リアクションを選ぶ">
+        <View style={styles.grid}>
+          {REACTION_TYPES.map((type, i) => {
+            const selected = mine === type;
+            return (
+              <Animated.View key={type} entering={pickerOpen ? enterPop(i * 35) : undefined} style={styles.optionSlot}>
+                <PressableScale
                   onPress={() => {
                     setPickerOpen(false);
                     choose(type);
                   }}
+                  haptic={false}
+                  scaleTo={0.9}
                   accessibilityRole="button"
+                  accessibilityState={{ selected }}
                   accessibilityLabel={REACTION_LABELS[type]}
-                  style={({ pressed }) => [styles.option, mine === type && styles.optionActive, pressed && styles.pressed]}
+                  style={[styles.option, selected && styles.optionActive]}
                 >
                   <Image source={reactionImages[type]} style={styles.optionImage} />
-                  <Text style={styles.optionLabel}>{REACTION_LABELS[type]}</Text>
-                </Pressable>
-              ))}
-            </View>
-            {mine && <Text style={styles.pickerHint}>選択中のものをもう一度押すと取り消せます</Text>}
-          </View>
-        </Pressable>
-      </Modal>
-    </View>
+                  <Text style={[styles.optionLabel, selected && styles.optionLabelActive]}>{REACTION_LABELS[type]}</Text>
+                </PressableScale>
+              </Animated.View>
+            );
+          })}
+        </View>
+        {mine && (
+          <Animated.Text entering={enterDown(200)} style={styles.pickerHint}>
+            選択中のものをもう一度押すと取り消せます
+          </Animated.Text>
+        )}
+      </Sheet>
+    </Animated.View>
+  );
+}
+
+type ChipProps = {
+  type: ReactionType;
+  count: number;
+  active: boolean;
+  small?: boolean;
+  iconSize: number;
+  onPress: () => void;
+};
+
+/** リアクション 1 種類分。自分が付けた瞬間にアイコンがポンと跳ねる */
+function Chip({ type, count, active, small, iconSize, onPress }: ChipProps) {
+  const bounce = useSharedValue(1);
+  const wasActive = useRef(active);
+
+  useEffect(() => {
+    if (active && !wasActive.current) {
+      bounce.value = withSequence(withSpring(1.45, springs.snappy), withSpring(1, springs.bouncy));
+    }
+    wasActive.current = active;
+  }, [active, bounce]);
+
+  const iconStyle = useAnimatedStyle(() => ({ transform: [{ scale: bounce.value }] }));
+
+  return (
+    <Animated.View entering={enterPop()} exiting={exitPop} layout={layoutSpring}>
+      <PressableScale
+        onPress={onPress}
+        haptic={false}
+        scaleTo={0.88}
+        accessibilityRole="button"
+        accessibilityLabel={`${REACTION_LABELS[type]} ${count}件${active ? "（自分も選択中）" : ""}`}
+        style={[styles.chip, small && styles.chipSmall, active && styles.chipActive]}
+      >
+        <Animated.View style={iconStyle}>
+          <Image source={reactionImages[type]} style={{ width: iconSize, height: iconSize }} />
+        </Animated.View>
+        <Animated.Text key={count} entering={enterDown()} style={[styles.count, active && styles.countActive]}>
+          {count}
+        </Animated.Text>
+      </PressableScale>
+    </Animated.View>
   );
 }
 
@@ -102,42 +152,45 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm + 2,
-    height: 34,
+    gap: spacing.xs + 1,
+    paddingHorizontal: spacing.sm + 4,
+    height: 36,
     borderRadius: radius.pill,
     backgroundColor: colors.surfaceMuted,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: "transparent",
   },
-  chipSmall: { height: 28, paddingHorizontal: spacing.sm },
+  chipSmall: { height: 30, paddingHorizontal: spacing.sm + 2 },
   chipActive: { backgroundColor: colors.primarySoft, borderColor: colors.primary },
-  addChip: { gap: 0 },
-  count: { fontSize: fontSize.sm, color: colors.textSecondary, fontWeight: "600" },
-  countActive: { color: colors.primary },
-  pressed: { opacity: 0.7 },
-  backdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", alignItems: "center", padding: spacing.xl },
-  picker: {
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    padding: spacing.xl,
-    width: "100%",
-    maxWidth: 340,
-    ...shadow,
+  addChip: { gap: 0, backgroundColor: colors.surface, borderColor: colors.border, borderStyle: "dashed" },
+  count: { fontSize: fontSize.sm, color: colors.textSecondary, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  countActive: { color: colors.primaryDeep },
+  grid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    rowGap: spacing.md,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.xs,
   },
-  pickerTitle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text, textAlign: "center", marginBottom: spacing.lg },
-  grid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: spacing.md },
+  optionSlot: { width: "31%" },
   option: {
-    width: "31%",
     alignItems: "center",
-    paddingVertical: spacing.md,
-    borderRadius: radius.lg,
+    paddingVertical: spacing.lg,
+    borderRadius: radius.xl,
     backgroundColor: colors.surfaceMuted,
     borderWidth: 2,
     borderColor: "transparent",
   },
   optionActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  optionImage: { width: 40, height: 40 },
-  optionLabel: { marginTop: spacing.xs, fontSize: fontSize.xs, color: colors.textSecondary },
-  pickerHint: { marginTop: spacing.lg, fontSize: fontSize.xs, color: colors.textMuted, textAlign: "center" },
+  optionImage: { width: 44, height: 44 },
+  optionLabel: { marginTop: spacing.sm, fontSize: fontSize.xs, color: colors.textSecondary, fontWeight: "700" },
+  optionLabelActive: { color: colors.primaryDeep },
+  pickerHint: {
+    marginTop: spacing.lg,
+    fontSize: fontSize.xs,
+    color: colors.textMuted,
+    textAlign: "center",
+    paddingHorizontal: spacing.xl,
+  },
 });
