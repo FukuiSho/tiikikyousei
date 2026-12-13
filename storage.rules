@@ -1,0 +1,32 @@
+rules_version = '2';
+
+// 地域共生アプリ Storage セキュリティルール
+// テスト: npm run test:rules（tests/rules/storage.test.ts）
+// 画像は毎回新しいファイル名で保存する。読み取りはログイン済みなら誰でも、書き込み・削除は本人のフォルダだけ。
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function validImage() {
+      return request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // 投稿の画像: posts/<uid>/<ファイル名>
+    match /posts/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid && validImage();
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // プロフィールのアイコン: icons/<uid>/<ファイル名>
+    match /icons/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid && validImage();
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+  }
+}

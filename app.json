@@ -1,27 +1,22 @@
 {
   "expo": {
-    "name": "tiikikyousei",
+    "name": "地域共生",
     "slug": "tiikikyousei",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "tiikikyousei",
-    "userInterfaceStyle": "automatic",
+    "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "platforms": ["ios", "android"],
-    "updates": {
-      "enabled": true,
-      "fallbackToCacheTimeout": 0
-    },
     "runtimeVersion": {
-      "policy": "sdkVersion"
+      "policy": "appVersion"
     },
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.tiikikyousei.app",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "このアプリは地域共生のため位置情報を使用します。",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "このアプリは地域共生のため位置情報を使用します。"
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -31,14 +26,26 @@
       },
       "edgeToEdgeEnabled": true,
       "package": "com.tiikikyousei.app",
-      "permissions": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"]
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "CAMERA"
+      ]
     },
     "plugins": [
       "expo-router",
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "このアプリは地域共生のため位置情報を使用します。"
+          "locationWhenInUsePermission": "近くの投稿を地図に表示し、すれ違った人を記録するために位置情報を使用します。"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "投稿やプロフィールに写真を添付するために写真ライブラリを使用します。",
+          "cameraPermission": "投稿やプロフィールに載せる写真を撮影するためにカメラを使用します。",
+          "microphonePermission": false
         }
       ],
       [

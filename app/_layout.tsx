@@ -1,45 +1,77 @@
-import {
-  DarkTheme,
-  DefaultTheme,
-  ThemeProvider,
-} from "@react-navigation/native";
-import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import React, { useEffect } from "react";
+import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import "react-native-reanimated";
+import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { useColorScheme } from "@/hooks/useColorScheme";
+import { EncounterTracker } from "@/src/components/EncounterTracker";
+import { LocationProvider } from "@/src/contexts/LocationContext";
+import { SessionProvider, useSession } from "@/src/contexts/SessionContext";
+import { colors, fontSize } from "@/src/theme";
+
+SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
-  const [loaded] = useFonts({
-    SpaceMono: require("../assets/fonts/SpaceMono-Regular.ttf"),
-  });
-
-  if (!loaded) {
-    // Async font loading only occurs in development.
-    return null;
-  }
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
-        <Stack>
-          {/*
-          ★ここを変更しました！
-          「signup」ルートを一番上に配置することで、アプリ起動時に最初に表示されます。
-          headerShown: false は、画面上部のヘッダーを非表示にする設定です。
-        */}
-          <Stack.Screen name="signup" options={{ headerShown: false }} />
-
-          {/* ユーザーがログインした後に遷移する、タブナビゲーションのルートです */}
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-
-          {/* 存在しないルートが呼び出された場合に表示される画面です */}
-          <Stack.Screen name="+not-found" />
-        </Stack>
-        <StatusBar style="auto" />
-      </ThemeProvider>
+      <SafeAreaProvider>
+        <SessionProvider>
+          <RootNavigator />
+        </SessionProvider>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+}
+
+function RootNavigator() {
+  const { status } = useSession();
+  const ready = status === "ready";
+
+  useEffect(() => {
+    if (status !== "loading") SplashScreen.hideAsync().catch(() => undefined);
+    // 読み込みが長引いてもスプラッシュで止まり続けないようにする
+    const timer = setTimeout(() => SplashScreen.hideAsync().catch(() => undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [status]);
+
+  return (
+    <LocationProvider enabled={ready}>
+      {ready && <EncounterTracker />}
+      <Stack
+        screenOptions={{
+          headerTintColor: colors.primary,
+          headerTitleStyle: { fontSize: fontSize.lg, fontWeight: "700", color: colors.text },
+          headerStyle: { backgroundColor: colors.surface },
+          headerShadowVisible: false,
+          headerBackTitle: "戻る",
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      >
+        {/* 起動時の振り分け（読み込み中・エラー表示もここ） */}
+        <Stack.Screen name="index" options={{ headerShown: false, animation: "none" }} />
+
+        <Stack.Protected guard={status === "needsOnboarding"}>
+          <Stack.Screen name="onboarding" options={{ headerShown: false, animation: "fade" }} />
+        </Stack.Protected>
+
+        <Stack.Protected guard={ready}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false, animation: "fade" }} />
+          <Stack.Screen
+            name="compose"
+            options={{ presentation: "modal", title: "投稿する", gestureEnabled: Platform.OS === "ios" }}
+          />
+          <Stack.Screen name="post/[id]" options={{ presentation: "modal", title: "投稿" }} />
+          <Stack.Screen name="user/[id]" options={{ title: "プロフィール" }} />
+          <Stack.Screen name="profile-edit" options={{ presentation: "modal", title: "プロフィールを編集" }} />
+          <Stack.Screen name="settings" options={{ title: "設定" }} />
+        </Stack.Protected>
+
+        <Stack.Screen name="terms" options={{ title: "利用規約とガイドライン", presentation: "modal" }} />
+        <Stack.Screen name="+not-found" options={{ title: "ページが見つかりません" }} />
+      </Stack>
+      <StatusBar style="dark" />
+    </LocationProvider>
   );
 }

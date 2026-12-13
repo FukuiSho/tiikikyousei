@@ -40,3 +40,9 @@ yarn-error.*
 *.code-workspace
 
 app-example
+
+# Firebase エミュレーター
+firebase-debug.log
+firestore-debug.log
+storage-debug.log
+ui-debug.log

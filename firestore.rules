@@ -1,0 +1,189 @@
+rules_version = '2';
+
+// 地域共生アプリ Firestore セキュリティルール
+// テスト: npm run test:rules（tests/rules/firestore.test.ts）
+// 文字数の上限はクライアント側（src/lib/constants.ts）より緩くしている。
+// ルールの size() は UTF-16 の長さで数えるため、絵文字を含む入力でも弾かれないよう 2 倍にしている。
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isText(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    // キーがない・null・上限以内の文字列 のいずれか
+    function optText(data, key, maxLen) {
+      return !(key in data) || data[key] == null || isText(data[key], 0, maxLen);
+    }
+
+    function validLat(value) {
+      return value is number && value >= -90 && value <= 90;
+    }
+
+    function validLng(value) {
+      return value is number && value >= -180 && value <= 180;
+    }
+
+    function validReactionType(value) {
+      return value in ['1', '2', '3', '4', '5', '6'];
+    }
+
+    // 自分のリアクション（reactions.<自分の uid>）だけを付け外しする更新
+    function isOwnReactionUpdate() {
+      let after = request.resource.data;
+      let before = resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['reactions'])
+        && after.reactions is map
+        && after.reactions.diff(before.reactions).affectedKeys().hasOnly([request.auth.uid])
+        && (!(request.auth.uid in after.reactions) || validReactionType(after.reactions[request.auth.uid]));
+    }
+
+    // 画像のパスは自分のフォルダ（<folder>/<uid>/...）だけを指せる
+    function ownImagePath(data, folder) {
+      return !('imagePath' in data) || data.imagePath == null
+        || (data.imagePath is string && data.imagePath.matches(folder + '/' + request.auth.uid + '/[^/]+'));
+    }
+
+    // ---------- ユーザー（公開プロフィール） ----------
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if isSelf(uid) && validProfile(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isSelf(uid) && validProfile(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isSelf(uid);
+
+      function validProfile(data) {
+        return data.keys().hasOnly([
+            'displayName', 'iconURL', 'iconPath', 'oneMessage', 'gender', 'bloodType',
+            'birthday', 'hometown', 'worries', 'selfIntroduction', 'tags', 'createdAt', 'updatedAt'
+          ])
+          && isText(data.displayName, 1, 40)
+          && optText(data, 'iconURL', 2048)
+          && (!('iconPath' in data) || data.iconPath == null
+              || (data.iconPath is string && data.iconPath.matches('icons/' + uid + '/[^/]+')))
+          && optText(data, 'oneMessage', 100)
+          && optText(data, 'gender', 20)
+          && optText(data, 'bloodType', 10)
+          && (!('birthday' in data) || data.birthday == null
+              || (data.birthday is string && data.birthday.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')))
+          && optText(data, 'hometown', 20)
+          && optText(data, 'worries', 400)
+          && optText(data, 'selfIntroduction', 1000)
+          && (!('tags' in data) || (data.tags is list && data.tags.size() <= 10))
+          && data.updatedAt == request.time;
+      }
+
+      // 本人だけが読み書きする設定（すれ違いの ON/OFF、ブロック一覧）
+      match /private/{docId} {
+        allow read, delete: if isSelf(uid);
+        allow create, update: if isSelf(uid) && docId == 'settings'
+          && request.resource.data.keys().hasOnly(['encounterEnabled', 'blockedUserIds', 'updatedAt'])
+          && request.resource.data.encounterEnabled is bool
+          && request.resource.data.blockedUserIds is list
+          && request.resource.data.blockedUserIds.size() <= 500;
+      }
+
+      // 自分の端末が記録したすれ違い（相手側の記録は相手の端末が書く）
+      match /encounters/{otherUid} {
+        allow read, delete: if isSelf(uid);
+        allow create: if isSelf(uid) && otherUid != uid
+          && request.resource.data.keys().hasOnly(['count', 'firstAt', 'lastAt'])
+          && request.resource.data.count == 1
+          && request.resource.data.firstAt == request.time
+          && request.resource.data.lastAt == request.time;
+        allow update: if isSelf(uid)
+          && request.resource.data.keys().hasOnly(['count', 'firstAt', 'lastAt'])
+          && request.resource.data.count == resource.data.count + 1
+          && request.resource.data.firstAt == resource.data.firstAt
+          && request.resource.data.lastAt == request.time;
+      }
+    }
+
+    // ---------- 位置（すれ違い検出用。すれ違い ON かつアプリ使用中だけ存在する） ----------
+    match /locations/{uid} {
+      allow get: if signedIn();
+      allow list: if signedIn() && request.query.limit <= 100;
+      allow create, update: if isSelf(uid)
+        && request.resource.data.keys().hasOnly(['geohash', 'lat', 'lng', 'updatedAt'])
+        && isText(request.resource.data.geohash, 1, 12)
+        && validLat(request.resource.data.lat)
+        && validLng(request.resource.data.lng)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isSelf(uid);
+    }
+
+    // ---------- 投稿 ----------
+    match /posts/{postId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validNewPost(request.resource.data);
+      allow update: if signedIn() && isOwnReactionUpdate();
+      allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
+
+      function validNewPost(data) {
+        return data.keys().hasOnly([
+            'authorId', 'authorName', 'authorIconURL', 'text', 'imageURL', 'imagePath',
+            'lat', 'lng', 'geohash', 'createdAt', 'reactions'
+          ])
+          && data.keys().hasAll(['authorId', 'authorName', 'text', 'lat', 'lng', 'geohash', 'createdAt', 'reactions'])
+          && data.authorId == request.auth.uid
+          && isText(data.authorName, 1, 40)
+          && optText(data, 'authorIconURL', 2048)
+          && isText(data.text, 1, 600)
+          && optText(data, 'imageURL', 2048)
+          && ownImagePath(data, 'posts')
+          && validLat(data.lat)
+          && validLng(data.lng)
+          && isText(data.geohash, 1, 12)
+          && data.createdAt == request.time
+          && data.reactions == {};
+      }
+
+      // 返信。削除できるのは返信した本人と、投稿の作成者
+      match /replies/{replyId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'authorIconURL', 'text', 'createdAt', 'reactions'])
+          && request.resource.data.keys().hasAll(['authorId', 'authorName', 'text', 'createdAt', 'reactions'])
+          && request.resource.data.authorId == request.auth.uid
+          && isText(request.resource.data.authorName, 1, 40)
+          && optText(request.resource.data, 'authorIconURL', 2048)
+          && isText(request.resource.data.text, 1, 400)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.reactions == {};
+        allow update: if signedIn() && isOwnReactionUpdate();
+        allow delete: if signedIn() && (
+          resource.data.authorId == request.auth.uid
+          || get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
+        );
+      }
+    }
+
+    // アカウント削除時に自分の返信をまとめて探すためのコレクショングループ読み取り
+    match /{path=**}/replies/{replyId} {
+      allow read: if signedIn();
+    }
+
+    // ---------- 通報（作成のみ。閲覧は Firebase コンソールから運営が行う） ----------
+    match /reports/{reportId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['reporterId', 'targetType', 'targetUserId', 'postId', 'replyId', 'reason', 'createdAt'])
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.targetType in ['post', 'reply', 'user']
+        && isText(request.resource.data.targetUserId, 1, 128)
+        && optText(request.resource.data, 'postId', 128)
+        && optText(request.resource.data, 'replyId', 128)
+        && optText(request.resource.data, 'reason', 1000)
+        && request.resource.data.createdAt == request.time;
+    }
+  }
+}
