@@ -15,6 +15,7 @@ export default function Gate() {
 
   if (status === "ready") return <Redirect href="/map" />;
   if (status === "needsOnboarding") return <Redirect href="/onboarding" />;
+  if (status === "signedOut") return <Redirect href="/welcome" />;
   if (status === "error") {
     return (
       <View style={styles.center}>

@@ -3,6 +3,8 @@ import type { ReactionMap } from "./reactions";
 /** 公開プロフィール（users/{uid}） */
 export type UserProfile = {
   uid: string;
+  /** 友達検索に使う短い ID（uid の先頭 8 文字） */
+  myId: string;
   displayName: string;
   iconURL: string | null;
   iconPath: string | null;
@@ -20,7 +22,7 @@ export type UserProfile = {
 };
 
 /** プロフィールの編集できる項目 */
-export type ProfileInput = Omit<UserProfile, "uid" | "createdAt" | "updatedAt">;
+export type ProfileInput = Omit<UserProfile, "uid" | "myId" | "createdAt" | "updatedAt">;
 
 /** 本人だけが読み書きする設定（users/{uid}/private/settings） */
 export type UserSettings = {
@@ -73,3 +75,88 @@ export type ReportTarget =
   | { type: "post"; postId: string; targetUserId: string }
   | { type: "reply"; postId: string; replyId: string; targetUserId: string }
   | { type: "user"; targetUserId: string };
+
+/** 友達申請（friendRequests/{from}_{to}） */
+export type FriendRequest = {
+  id: string;
+  from: string;
+  to: string;
+  fromName: string;
+  createdAt: Date | null;
+};
+
+/** 友達関係（friendships/{小さい uid}_{大きい uid}） */
+export type Friendship = {
+  id: string;
+  users: [string, string];
+  via: "request" | "shake";
+  createdAt: Date | null;
+};
+
+/** イベント（events/{eventId}） */
+export type CommunityEvent = {
+  id: string;
+  organizerId: string;
+  organizerName: string;
+  title: string;
+  description: string;
+  placeName: string;
+  latitude: number;
+  longitude: number;
+  startAt: Date;
+  endAt: Date;
+  minPeople: number;
+  tags: string[];
+  aiSuggested: boolean;
+  createdAt: Date | null;
+};
+
+export type EventInput = Omit<CommunityEvent, "id" | "organizerId" | "organizerName" | "createdAt">;
+
+/** イベントの参加者（events/{eventId}/participants/{uid}） */
+export type Participant = {
+  uid: string;
+  name: string;
+  joinedAt: Date | null;
+};
+
+/** 開催中の参加者の位置（events/{eventId}/liveLocations/{uid}）。主催者だけが読める */
+export type LiveLocation = {
+  uid: string;
+  latitude: number;
+  longitude: number;
+  updatedAt: Date | null;
+};
+
+/** ふるふるで撮った思い出（memories/{memoryId}）。写っているメンバーだけが読める */
+export type Memory = {
+  id: string;
+  ownerId: string;
+  memberIds: string[];
+  memberNames: string[];
+  photoURL: string;
+  photoPath: string;
+  latitude: number;
+  longitude: number;
+  placeName: string;
+  takenAt: Date | null;
+  createdAt: Date | null;
+};
+
+/** ふるふるした瞬間の合図（shakes/{uid}） */
+export type Shake = {
+  uid: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  atMs: number;
+};
+
+/** 地図に出す「近くの人」。位置はぼかしてある（友達は正確な位置） */
+export type NearbyPerson = {
+  uid: string;
+  latitude: number;
+  longitude: number;
+  updatedAtMs: number;
+  isFriend: boolean;
+};

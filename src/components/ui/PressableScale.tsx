@@ -1,8 +1,8 @@
 import React from "react";
 import { Pressable, PressableProps, StyleProp, ViewStyle } from "react-native";
-import Animated, { interpolate, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, { interpolate, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 
-import { haptic, HapticKind, springs } from "../../motion";
+import { haptic, HapticKind } from "../../motion";
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -15,11 +15,11 @@ type Props = Omit<PressableProps, "style" | "children"> & {
   haptic?: HapticKind | false;
 };
 
-/** 押すとばねで縮み、離すと弾んで戻るボタンの土台 */
+/** 押すとわずかに縮み、離すと戻るボタンの土台（弾ませない） */
 export function PressableScale({
   style,
   children,
-  scaleTo = 0.96,
+  scaleTo = 0.98,
   haptic: hapticKind = "tap",
   onPressIn,
   onPressOut,
@@ -28,9 +28,11 @@ export function PressableScale({
   ...rest
 }: Props) {
   const pressed = useSharedValue(0);
+  // 強く縮むと「弾む」印象になるため、縮みは最大 4% までにとどめる
+  const minScale = Math.max(scaleTo, 0.96);
 
   const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, scaleTo]) }],
+    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, minScale]) }],
   }));
 
   return (
@@ -38,11 +40,11 @@ export function PressableScale({
       {...rest}
       disabled={disabled}
       onPressIn={(e) => {
-        pressed.value = withSpring(1, springs.snappy);
+        pressed.set(withTiming(1, { duration: 90 }));
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        pressed.value = withSpring(0, springs.bouncy);
+        pressed.set(withTiming(0, { duration: 160 }));
         onPressOut?.(e);
       }}
       onPress={(e) => {

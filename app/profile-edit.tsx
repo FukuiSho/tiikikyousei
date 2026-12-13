@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { Stack, useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,15 +17,18 @@ import { PressableScale } from "@/src/components/ui/PressableScale";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useAsyncAction } from "@/src/hooks/useAsyncAction";
 import {
+  CLOSED_PROFILE_MAX,
   DISPLAY_NAME_MAX,
   ICON_IMAGE_SIZE,
   ONE_MESSAGE_MAX,
+  PROFILE_TIER_CLOSED,
   SELF_INTRODUCTION_MAX,
   TAG_MAX_COUNT,
   WORRIES_MAX,
 } from "@/src/lib/constants";
 import { BLOOD_TYPE_OPTIONS, GENDER_OPTIONS, PREFECTURES } from "@/src/lib/profile";
 import {
+  countChars,
   parseTags,
   validateDisplayName,
   validateOneMessage,
@@ -33,6 +36,7 @@ import {
   validateWorries,
 } from "@/src/lib/validation";
 import { enterPop, enterUp } from "@/src/motion";
+import { saveClosedProfile, subscribeClosedProfile } from "@/src/services/closedProfile";
 import { chooseImageSource, deleteImage, pickImage, PickedImage, uploadImage } from "@/src/services/images";
 import { updateProfile } from "@/src/services/users";
 import { colors, elevation, fontSize, gradients, radius, spacing } from "@/src/theme";
@@ -67,12 +71,29 @@ export default function ProfileEditScreen() {
   const [tagsText, setTagsText] = useState(profile.tags.join("、"));
   const [icon, setIcon] = useState<IconChange>({ kind: "keep" });
   const [submitted, setSubmitted] = useState(false);
+  // 限定プロフィール: 保存済みの内容（読み込み中は null）と、編集した内容（未編集なら null）を分けて持つ。
+  // 未編集なら保存しないので、読み込みが終わる前に保存しても消えたり上書きされたりしない
+  const [closedSaved, setClosedSaved] = useState<{ text: string; denied: boolean } | null>(null);
+  const [closedDraft, setClosedDraft] = useState<string | null>(null);
+
+  useEffect(
+    () => subscribeClosedProfile(uid, (text, denied) => setClosedSaved({ text: text ?? "", denied })),
+    [uid]
+  );
+
+  const closedEditable = closedSaved !== null && !closedSaved.denied;
+  const closedText = closedDraft ?? closedSaved?.text ?? "";
+  const closedChanged = closedDraft !== null && closedDraft.trim() !== (closedSaved?.text ?? "").trim();
 
   const errors = {
     displayName: validateDisplayName(displayName),
     oneMessage: validateOneMessage(oneMessage),
     selfIntroduction: validateSelfIntroduction(selfIntroduction),
     worries: validateWorries(worries),
+    closed:
+      countChars(closedText.trim()) > CLOSED_PROFILE_MAX
+        ? `限定プロフィールは${CLOSED_PROFILE_MAX}文字以内で入力してください`
+        : null,
   };
   const hasError = Object.values(errors).some(Boolean);
   const tags = parseTags(tagsText);
@@ -130,6 +151,14 @@ export default function ProfileEditScreen() {
       // 古いアイコンは保存が成功してから消す
       if (icon.kind !== "keep" && profile.iconPath && profile.iconPath !== iconPath) {
         await deleteImage(profile.iconPath);
+      }
+      if (closedChanged && closedDraft !== null) {
+        try {
+          await saveClosedProfile(uid, closedDraft);
+        } catch (error) {
+          console.warn("限定プロフィールの保存に失敗しました", error);
+          throw new Error("プロフィールは保存しましたが、限定プロフィールを保存できませんでした。もう一度お試しください。");
+        }
       }
     }, "保存できませんでした");
     if (ok) router.back();
@@ -236,7 +265,28 @@ export default function ProfileEditScreen() {
           </View>
         </Animated.View>
 
-        <Animated.View entering={enterUp(3)}>
+        <Animated.View entering={enterUp(3)} style={styles.group}>
+          <SectionHeader icon="lock-closed-outline" title="限定プロフィール（任意）" />
+          <View style={styles.card}>
+            <View style={styles.notice}>
+              <Ionicons name="people-outline" size={16} color={colors.primaryDeep} />
+              <Text style={styles.noticeText}>{PROFILE_TIER_CLOSED}回以上すれ違った人と友達だけに表示されます。</Text>
+            </View>
+            <TextField
+              label="限定プロフィール"
+              value={closedText}
+              onChangeText={setClosedDraft}
+              limit={CLOSED_PROFILE_MAX}
+              multiline
+              editable={closedEditable}
+              placeholder={closedSaved === null ? "読み込み中…" : "例: 平日の朝は○○公園を散歩しています。見かけたら声をかけてください"}
+              hint={closedSaved?.denied ? "限定プロフィールを読み込めませんでした。時間をおいて開き直してください。" : undefined}
+              error={submitted ? errors.closed : null}
+            />
+          </View>
+        </Animated.View>
+
+        <Animated.View entering={enterUp(4)}>
           <Button title="保存する" icon="checkmark" onPress={save} loading={busy} />
         </Animated.View>
       </ScrollView>

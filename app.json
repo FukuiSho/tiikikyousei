@@ -7,8 +7,10 @@
     "icon": "./assets/images/icon.png",
     "scheme": "tiikikyousei",
     "userInterfaceStyle": "light",
-    "newArchEnabled": true,
-    "platforms": ["ios", "android"],
+    "platforms": [
+      "ios",
+      "android"
+    ],
     "runtimeVersion": {
       "policy": "appVersion"
     },
@@ -24,7 +26,6 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#ffffff"
       },
-      "edgeToEdgeEnabled": true,
       "package": "com.tiikikyousei.app",
       "permissions": [
         "ACCESS_FINE_LOCATION",
@@ -55,6 +56,20 @@
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#ffffff"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "友達のマイQRコードを読み取るためにカメラを使います。",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "ふるふる（端末を振って友達とつながる機能）のために端末の動きを使います。"
         }
       ]
     ],

@@ -1,5 +1,6 @@
 import * as Haptics from "expo-haptics";
 import {
+  Easing,
   FadeIn,
   FadeInDown,
   FadeInUp,
@@ -13,43 +14,47 @@ import {
 
 /**
  * 動きの共通設定。画面ごとにばねの値を直書きしない。
+ * 方針は「軽いインタラクティブ」: 弾ませず、短いフェードと控えめな動きだけにする。
  * 出入りのアニメーションは端末の「視差効果を減らす」設定に従う（Reanimated の既定）。
  */
 export const springs = {
-  /** 押したときの縮み・タブの移動など、すぐ反応してほしい動き */
-  snappy: { damping: 18, stiffness: 300, mass: 0.7 },
-  /** 離したときの戻り・ポップ。少しだけ弾む */
-  bouncy: { damping: 11, stiffness: 260, mass: 0.8 },
+  /** 押したときの縮み・タブの移動など、すぐ反応してほしい動き（行き過ぎない） */
+  snappy: { damping: 26, stiffness: 340, mass: 0.7 },
+  /** 離したときの戻り。互換のため名前は残すが、弾まない設定にしている */
+  bouncy: { damping: 24, stiffness: 300, mass: 0.8 },
   /** 大きな要素の移動 */
-  gentle: { damping: 22, stiffness: 170, mass: 1 },
+  gentle: { damping: 26, stiffness: 180, mass: 1 },
   /** ボトムシート */
-  sheet: { damping: 28, stiffness: 280, mass: 0.9 },
+  sheet: { damping: 32, stiffness: 300, mass: 0.9 },
 } satisfies Record<string, WithSpringConfig>;
 
-const MAX_STAGGER = 8;
-const STAGGER_MS = 45;
+const MAX_STAGGER = 6;
+const STAGGER_MS = 30;
+const EASE_OUT = Easing.out(Easing.cubic);
 
-/** リストの項目が下からふわっと出る。index ごとに少しずつ遅らせる */
+/** リストの項目が少し下からフェードで出る。index ごとにわずかに遅らせる */
 export const enterUp = (index = 0) =>
-  FadeInDown.springify()
-    .damping(18)
-    .stiffness(170)
+  FadeInDown.duration(240)
+    .easing(EASE_OUT)
+    .withInitialValues({ transform: [{ translateY: 8 }] })
     .delay(Math.min(index, MAX_STAGGER) * STAGGER_MS);
 
-/** 上から降りてくる（バナーなど） */
-export const enterDown = (delay = 0) => FadeInUp.springify().damping(18).stiffness(200).delay(delay);
+/** 少し上からフェードで出る（バナーなど） */
+export const enterDown = (delay = 0) =>
+  FadeInUp.duration(220).easing(EASE_OUT).withInitialValues({ transform: [{ translateY: -6 }] }).delay(delay);
 
-export const enterFade = (delay = 0) => FadeIn.duration(280).delay(delay);
+export const enterFade = (delay = 0) => FadeIn.duration(220).delay(delay);
 
-/** ポンと弾けて出る（バッジ・リアクションなど） */
-export const enterPop = (delay = 0) => ZoomIn.springify().damping(12).stiffness(240).delay(delay);
+/** 小さな要素の出現（バッジ・チェックなど）。拡大はわずかにとどめる */
+export const enterPop = (delay = 0) =>
+  ZoomIn.duration(180).easing(EASE_OUT).withInitialValues({ transform: [{ scale: 0.92 }] }).delay(delay);
 
-export const exitFade = FadeOut.duration(160);
-export const exitUp = FadeOutUp.duration(180);
-export const exitPop = ZoomOut.duration(160);
+export const exitFade = FadeOut.duration(140);
+export const exitUp = FadeOutUp.duration(160);
+export const exitPop = ZoomOut.duration(140);
 
-/** 並びが変わったときになめらかに詰める */
-export const layoutSpring = LinearTransition.springify().damping(20).stiffness(210);
+/** 並びが変わったときに詰める */
+export const layoutSpring = LinearTransition.duration(220).easing(EASE_OUT);
 
 const ignore = () => undefined;
 

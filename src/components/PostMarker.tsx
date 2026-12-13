@@ -1,8 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { memo, useEffect, useState } from "react";
+import React, { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Marker } from "react-native-maps";
 
+import { useMarkerTracking } from "../hooks/useMarkerTracking";
 import type { LatLng } from "../lib/geo";
 import type { Post } from "../lib/models";
 import { colors, fontSize, radius, spacing } from "../theme";
@@ -27,14 +28,8 @@ const snippet = (text: string) => {
  * 同じ理由で、マーカーの中では Reanimated の動きやグラデーション（描画が間に合わず欠けることがある）を使わない。
  */
 function PostMarkerBase({ post, coordinate, reactionCount, isMine, onPress }: Props) {
-  const [tracks, setTracks] = useState(true);
   const text = snippet(post.text);
-
-  useEffect(() => {
-    setTracks(true);
-    const timer = setTimeout(() => setTracks(false), 600);
-    return () => clearTimeout(timer);
-  }, [text, reactionCount, isMine, post.imageURL]);
+  const tracks = useMarkerTracking(`${text}|${reactionCount}|${isMine}|${post.imageURL ?? ""}`, 600);
 
   const fg = isMine ? colors.white : colors.text;
   const sub = isMine ? "rgba(255,255,255,0.85)" : colors.textMuted;

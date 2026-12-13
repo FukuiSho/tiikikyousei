@@ -28,13 +28,18 @@ export function EncounterTracker() {
   const enabled = settings.encounterEnabled;
 
   const locationRef = useRef(location);
-  locationRef.current = location;
   const blockedRef = useRef(blockedUserIds);
-  blockedRef.current = blockedUserIds;
   const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
   const lastRunAt = useRef(0);
   const running = useRef(false);
+
+  // 非同期の確認処理から最新の値を読めるよう、描画のあとで ref に写す
+  // （下の effect より先に宣言して、同じ描画では先に走らせる）
+  useEffect(() => {
+    locationRef.current = location;
+    blockedRef.current = blockedUserIds;
+    enabledRef.current = enabled;
+  }, [location, blockedUserIds, enabled]);
 
   const tick = useCallback(async () => {
     const current = locationRef.current;

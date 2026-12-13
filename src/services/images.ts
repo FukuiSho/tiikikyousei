@@ -73,7 +73,7 @@ const randomName = () => `${Date.now()}-${Math.random().toString(36).slice(2, 10
  */
 export const uploadImage = async (
   image: PickedImage,
-  folder: "posts" | "icons",
+  folder: "posts" | "icons" | "memories",
   uid: string,
   maxEdge: number
 ): Promise<{ url: string; path: string }> => {

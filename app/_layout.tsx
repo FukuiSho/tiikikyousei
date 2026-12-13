@@ -59,6 +59,17 @@ function RootNavigator() {
         {/* 起動時の振り分け（読み込み中・エラー表示もここ） */}
         <Stack.Screen name="index" options={{ headerShown: false, animation: "none" }} />
 
+        <Stack.Protected guard={status === "signedOut"}>
+          <Stack.Screen name="welcome" options={{ headerShown: false, animation: "fade" }} />
+          <Stack.Screen name="auth/login" options={{ title: "ログイン" }} />
+          <Stack.Screen name="auth/reset" options={{ title: "パスワードの再設定" }} />
+        </Stack.Protected>
+
+        {/* 新規登録は、未ログインのときと、匿名で使っている人がメールアドレスを登録するときに使う */}
+        <Stack.Protected guard={status === "signedOut" || ready}>
+          <Stack.Screen name="auth/signup" options={{ title: "新規登録" }} />
+        </Stack.Protected>
+
         <Stack.Protected guard={status === "needsOnboarding"}>
           <Stack.Screen name="onboarding" options={{ headerShown: false, animation: "fade" }} />
         </Stack.Protected>
@@ -73,6 +84,10 @@ function RootNavigator() {
           <Stack.Screen name="user/[id]" options={{ title: "プロフィール" }} />
           <Stack.Screen name="profile-edit" options={{ ...MODAL, title: "プロフィールを編集" }} />
           <Stack.Screen name="settings" options={{ title: "設定" }} />
+          <Stack.Screen name="furufuru" options={{ ...MODAL, headerShown: false, gestureEnabled: Platform.OS === "ios" }} />
+          <Stack.Screen name="friends/add" options={{ ...MODAL, title: "友達を追加" }} />
+          <Stack.Screen name="event/new" options={{ ...MODAL, title: "イベントを募集", gestureEnabled: Platform.OS === "ios" }} />
+          <Stack.Screen name="event/[id]" options={{ title: "イベント" }} />
         </Stack.Protected>
 
         <Stack.Screen name="terms" options={{ ...MODAL, title: "利用規約とガイドライン" }} />

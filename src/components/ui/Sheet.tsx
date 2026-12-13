@@ -2,16 +2,15 @@ import React, { useEffect, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import Animated, {
+  Easing,
   interpolate,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { springs } from "../../motion";
 import { colors, elevation, fontSize, radius, spacing } from "../../theme";
 
 type Props = {
@@ -34,32 +33,35 @@ export function Sheet({ visible, onClose, title, maxHeightRatio = 0.7, children 
   const { height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [mounted, setMounted] = useState(visible);
+  // 開くときは描画中にすぐ表示状態にする（閉じるときはアニメが終わってから外す）
+  if (visible && !mounted) setMounted(true);
   const progress = useSharedValue(0);
   const dragY = useSharedValue(0);
   const sheetHeight = useSharedValue(screenHeight);
 
   useEffect(() => {
     if (visible) {
-      setMounted(true);
-      dragY.value = 0;
-      progress.value = withSpring(1, springs.sheet);
+      dragY.set(0);
+      progress.set(withTiming(1, { duration: 280, easing: Easing.out(Easing.cubic) }));
     } else {
-      progress.value = withTiming(0, { duration: 200 }, (finished) => {
-        if (finished) runOnJS(setMounted)(false);
-      });
+      progress.set(
+        withTiming(0, { duration: 200 }, (finished) => {
+          if (finished) runOnJS(setMounted)(false);
+        })
+      );
     }
   }, [visible, progress, dragY]);
 
   const pan = Gesture.Pan()
     .onUpdate((e) => {
       // 上へ引いたときは少しだけ動かして、引っ張れる感触だけ出す
-      dragY.value = e.translationY > 0 ? e.translationY : e.translationY * 0.15;
+      dragY.set(e.translationY > 0 ? e.translationY : e.translationY * 0.15);
     })
     .onEnd((e) => {
       if (e.translationY > DISMISS_DISTANCE || e.velocityY > DISMISS_VELOCITY) {
         runOnJS(onClose)();
       } else {
-        dragY.value = withSpring(0, springs.snappy);
+        dragY.set(withTiming(0, { duration: 180, easing: Easing.out(Easing.cubic) }));
       }
     });
 

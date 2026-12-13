@@ -24,7 +24,7 @@ export function TextField({ label, limit, error, hint, multiline, value = "", on
   const focus = useSharedValue(0);
   const danger = useSharedValue(invalid ? 1 : 0);
   useEffect(() => {
-    danger.value = withTiming(invalid ? 1 : 0, { duration: 180 });
+    danger.set(withTiming(invalid ? 1 : 0, { duration: 180 }));
   }, [invalid, danger]);
 
   const frameStyle = useAnimatedStyle(() => {
@@ -59,11 +59,11 @@ export function TextField({ label, limit, error, hint, multiline, value = "", on
           textAlignVertical={multiline ? "top" : "center"}
           accessibilityLabel={label}
           onFocus={(e) => {
-            focus.value = withTiming(1, { duration: 200 });
+            focus.set(withTiming(1, { duration: 200 }));
             onFocus?.(e);
           }}
           onBlur={(e) => {
-            focus.value = withTiming(0, { duration: 200 });
+            focus.set(withTiming(0, { duration: 200 }));
             onBlur?.(e);
           }}
           {...rest}

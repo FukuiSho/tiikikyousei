@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { NEARBY_RADIUS_M, NEARBY_RESUBSCRIBE_DISTANCE_M } from "../lib/constants";
 import { distanceMeters, LatLng } from "../lib/geo";
@@ -13,29 +13,28 @@ type State = { posts: Post[]; loading: boolean; error: Error | null };
  */
 export const useNearbyPosts = (center: LatLng | null): State => {
   const [anchor, setAnchor] = useState<LatLng | null>(null);
-  const [state, setState] = useState<State>({ posts: [], loading: true, error: null });
-  const anchorRef = useRef<LatLng | null>(null);
-
-  useEffect(() => {
-    if (!center) return;
-    const prev = anchorRef.current;
-    if (!prev || distanceMeters(prev, center) >= NEARBY_RESUBSCRIBE_DISTANCE_M) {
-      anchorRef.current = { latitude: center.latitude, longitude: center.longitude };
-      setAnchor(anchorRef.current);
-    }
-  }, [center]);
+  // 購読の中心は描画中にそろえる（effect の中で setState しないため）
+  if (center && (!anchor || distanceMeters(anchor, center) >= NEARBY_RESUBSCRIBE_DISTANCE_M)) {
+    setAnchor({ latitude: center.latitude, longitude: center.longitude });
+  }
+  // どの中心で受け取った結果かを覚えておき、中心が変わったら受け取るまで読み込み中とみなす（投稿は前のまま見せる）
+  const [result, setResult] = useState<{ anchor: LatLng | null; posts: Post[]; error: Error | null }>({
+    anchor: null,
+    posts: [],
+    error: null,
+  });
 
   useEffect(() => {
     if (!anchor) return;
-    setState((s) => ({ ...s, loading: true, error: null }));
     // 半径の外側に少し余裕を持たせ、中心が動いても端の投稿が消えにくくする
     return subscribeNearbyPosts(
       anchor,
       NEARBY_RADIUS_M + NEARBY_RESUBSCRIBE_DISTANCE_M,
-      (posts) => setState({ posts, loading: false, error: null }),
-      (error) => setState((s) => ({ ...s, loading: false, error }))
+      (posts) => setResult({ anchor, posts, error: null }),
+      (error) => setResult((s) => ({ anchor, posts: s.posts, error }))
     );
   }, [anchor]);
 
-  return state;
+  const settled = anchor !== null && result.anchor === anchor;
+  return { posts: result.posts, loading: !settled, error: settled ? result.error : null };
 };

@@ -10,9 +10,12 @@ import { EmptyState } from "@/src/components/EmptyState";
 import { Loading } from "@/src/components/Loading";
 import { ProfileDetails, ProfileHero } from "@/src/components/ProfileDetails";
 import { useReadySession } from "@/src/contexts/SessionContext";
+import { useClosedProfileText } from "@/src/hooks/useClosedProfileText";
+import { useFriends } from "@/src/hooks/useFriends";
 import { useModerationActions } from "@/src/hooks/useModerationActions";
 import { useUserProfile } from "@/src/hooks/useUserProfile";
 import type { Encounter } from "@/src/lib/models";
+import { profileTier } from "@/src/lib/profileTier";
 import { formatRelativeTime } from "@/src/lib/time";
 import { enterPop, enterUp } from "@/src/motion";
 import { subscribeEncounterWith } from "@/src/services/encounters";
@@ -31,6 +34,12 @@ export default function UserScreen() {
     if (!id || id === uid) return;
     return subscribeEncounterWith(uid, id, setEncounter);
   }, [uid, id]);
+
+  // 限定プロフィールは、5 回以上すれ違った人と友達だけが読める（ルールでも同じ条件を確かめる）
+  const { friendIds } = useFriends(uid);
+  const isOther = !!id && id !== uid && !blockedUserIds.has(id);
+  const tier = profileTier(encounter?.count ?? 0, !!id && friendIds.has(id));
+  const closed = useClosedProfileText(isOther && tier.closed ? id : null);
 
   if (profile === undefined) return <Loading />;
   if (profile === null) {
@@ -76,6 +85,26 @@ export default function UserScreen() {
         ) : (
           <ProfileDetails profile={profile} emptyText="プロフィールはまだ登録されていません。" />
         )}
+
+        {isOther && tier.closed && closed.text ? (
+          <Animated.View entering={enterUp(4)} style={styles.closedCard}>
+            <View style={styles.closedHead}>
+              <Ionicons name="lock-open-outline" size={16} color={colors.primary} />
+              <Text style={styles.closedTitle}>限定プロフィール</Text>
+            </View>
+            <Text style={styles.closedText}>{closed.text}</Text>
+            <Text style={styles.closedNote}>5回以上すれ違った人と友達だけに表示されています</Text>
+          </Animated.View>
+        ) : isOther && !tier.closed ? (
+          <Animated.View entering={enterUp(4)} style={styles.blockedCard}>
+            <View style={styles.blockedIcon}>
+              <Ionicons name="lock-closed-outline" size={18} color={colors.textSecondary} />
+            </View>
+            <Text style={styles.blockedText}>
+              あと{tier.remainingToNext ?? 0}回すれ違うか友達になると、限定プロフィールが見られます
+            </Text>
+          </Animated.View>
+        ) : null}
 
         {!isSelf && (
           <Animated.View entering={enterUp(5)} style={styles.actions}>
@@ -138,4 +167,15 @@ const styles = StyleSheet.create({
   },
   blockedText: { flex: 1, fontSize: fontSize.sm, color: colors.textSecondary, fontWeight: "600" },
   actions: { gap: spacing.sm, marginTop: spacing.sm },
+  closedCard: {
+    gap: spacing.sm,
+    backgroundColor: colors.surface,
+    borderRadius: radius.xl,
+    padding: spacing.lg,
+    ...elevation.sm,
+  },
+  closedHead: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
+  closedTitle: { fontSize: fontSize.md, fontWeight: "800", color: colors.text },
+  closedText: { fontSize: fontSize.md, color: colors.text, lineHeight: 22 },
+  closedNote: { fontSize: fontSize.xs, color: colors.textMuted },
 });

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useRef, useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withSequence, withTiming } from "react-native-reanimated";
 
 import {
   myReaction,
@@ -12,7 +12,7 @@ import {
   summarizeReactions,
   toggleReaction,
 } from "../lib/reactions";
-import { enterDown, enterPop, exitPop, haptic, layoutSpring, springs } from "../motion";
+import { enterDown, enterPop, exitPop, haptic, layoutSpring } from "../motion";
 import { colors, fontSize, radius, spacing } from "../theme";
 import { reactionImages } from "./reactionImages";
 import { PressableScale } from "./ui/PressableScale";
@@ -112,14 +112,14 @@ type ChipProps = {
   onPress: () => void;
 };
 
-/** リアクション 1 種類分。自分が付けた瞬間にアイコンがポンと跳ねる */
+/** リアクション 1 種類分。自分が付けた瞬間にアイコンが一瞬だけ小さく沈んで戻る（拡大はしない） */
 function Chip({ type, count, active, small, iconSize, onPress }: ChipProps) {
   const bounce = useSharedValue(1);
   const wasActive = useRef(active);
 
   useEffect(() => {
     if (active && !wasActive.current) {
-      bounce.value = withSequence(withSpring(1.45, springs.snappy), withSpring(1, springs.bouncy));
+      bounce.set(withSequence(withTiming(0.88, { duration: 90 }), withTiming(1, { duration: 150 })));
     }
     wasActive.current = active;
   }, [active, bounce]);

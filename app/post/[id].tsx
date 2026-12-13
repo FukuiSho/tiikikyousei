@@ -13,7 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Avatar } from "@/src/components/Avatar";
@@ -36,7 +36,7 @@ import { formatRelativeTime } from "@/src/lib/time";
 import { countChars, validateReplyText } from "@/src/lib/validation";
 import { deletePost, setPostReaction, subscribePost } from "@/src/services/posts";
 import { createReply, deleteReply, setReplyReaction, subscribeReplies } from "@/src/services/replies";
-import { enterFade, enterPop, enterUp, exitFade, haptic, layoutSpring, springs } from "@/src/motion";
+import { enterFade, enterPop, enterUp, exitFade, haptic, layoutSpring } from "@/src/motion";
 import { colors, elevation, fontSize, glow, gradients, radius, spacing } from "@/src/theme";
 
 const showError = (title: string) => (error: unknown) => {
@@ -365,15 +365,15 @@ export default function PostDetailScreen() {
   );
 }
 
-/** 送信ボタン。送れる状態になるとポンと大きくなり、グラデーションが灯る */
+/** 送信ボタン。送れる状態になると少し大きくなり、グラデーションが灯る */
 function SendButton({ sending, enabled, onPress }: { sending: boolean; enabled: boolean; onPress: () => void }) {
   const active = useSharedValue(enabled ? 1 : 0);
   useEffect(() => {
-    active.value = withSpring(enabled ? 1 : 0, springs.bouncy);
+    active.set(withTiming(enabled ? 1 : 0, { duration: 180 }));
   }, [enabled, active]);
   const style = useAnimatedStyle(() => ({
     opacity: 0.35 + active.value * 0.65,
-    transform: [{ scale: 0.82 + active.value * 0.18 }, { rotate: `${(1 - active.value) * -30}deg` }],
+    transform: [{ scale: 0.92 + active.value * 0.08 }],
   }));
 
   if (sending) return <ActivityIndicator color={colors.primary} style={styles.send} />;

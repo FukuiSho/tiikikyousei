@@ -24,6 +24,17 @@ const toCurrent = (position: Location.LocationObject): CurrentLocation => ({
   timestamp: position.timestamp,
 });
 
+/** 許可の状態を調べる。まだ一度も聞いていなければ、その場で許可を求める */
+const readPermission = async (ask: boolean) => {
+  const current = ask
+    ? await Location.requestForegroundPermissionsAsync()
+    : await Location.getForegroundPermissionsAsync();
+  if (!ask && !current.granted && current.status === "undetermined") {
+    return Location.requestForegroundPermissionsAsync();
+  }
+  return current;
+};
+
 /** 現在地を監視してアプリ全体に配る（アプリを使っている間だけ） */
 export function LocationProvider({ enabled, children }: { enabled: boolean; children: React.ReactNode }) {
   const [status, setStatus] = useState<LocationStatus>("checking");
@@ -38,13 +49,9 @@ export function LocationProvider({ enabled, children }: { enabled: boolean; chil
 
   const checkPermission = useCallback(async (ask: boolean) => {
     try {
-      const current = ask
-        ? await Location.requestForegroundPermissionsAsync()
-        : await Location.getForegroundPermissionsAsync();
+      const current = await readPermission(ask);
       canAskAgain.current = current.canAskAgain;
-      if (current.granted) setStatus("granted");
-      else if (current.status === "undetermined" && !ask) await checkPermission(true);
-      else setStatus("denied");
+      setStatus(current.granted ? "granted" : "denied");
     } catch {
       setStatus("unavailable");
     }
@@ -52,8 +59,21 @@ export function LocationProvider({ enabled, children }: { enabled: boolean; chil
 
   // 起動時と、設定アプリから戻ってきたときに許可状態を確認する
   useEffect(() => {
-    if (enabled && appActive) checkPermission(false);
-  }, [enabled, appActive, checkPermission]);
+    if (!enabled || !appActive) return;
+    let active = true;
+    readPermission(false)
+      .then((current) => {
+        if (!active) return;
+        canAskAgain.current = current.canAskAgain;
+        setStatus(current.granted ? "granted" : "denied");
+      })
+      .catch(() => {
+        if (active) setStatus("unavailable");
+      });
+    return () => {
+      active = false;
+    };
+  }, [enabled, appActive]);
 
   useEffect(() => {
     if (!enabled || !appActive || status !== "granted") return;

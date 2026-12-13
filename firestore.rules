@@ -52,6 +52,22 @@ service cloud.firestore {
         || (data.imagePath is string && data.imagePath.matches(folder + '/' + request.auth.uid + '/[^/]+'));
     }
 
+    // 友達かどうか（friendships/{小さい uid}_{大きい uid} があるか）
+    function isFriendOf(other) {
+      return exists(/databases/$(database)/documents/friendships/$(request.auth.uid + '_' + other))
+        || exists(/databases/$(database)/documents/friendships/$(other + '_' + request.auth.uid));
+    }
+
+    // 自分のプロフィールの名前（申請や応募に載せる名前の詐称を防ぐ）
+    function myDisplayName() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName;
+    }
+
+    // 2 人の組み合わせの ID（a_b）に自分が含まれるか。存在しないドキュメントの読み取りにも使えるよう ID だけで判定する
+    function idHasMe(pairDocId) {
+      return pairDocId.matches(request.auth.uid + '_.+') || pairDocId.matches('.+_' + request.auth.uid);
+    }
+
     // ---------- ユーザー（公開プロフィール） ----------
     match /users/{uid} {
       allow read: if signedIn();
@@ -63,9 +79,11 @@ service cloud.firestore {
 
       function validProfile(data) {
         return data.keys().hasOnly([
-            'displayName', 'iconURL', 'iconPath', 'oneMessage', 'gender', 'bloodType',
+            'myId', 'displayName', 'iconURL', 'iconPath', 'oneMessage', 'gender', 'bloodType',
             'birthday', 'hometown', 'worries', 'selfIntroduction', 'tags', 'createdAt', 'updatedAt'
           ])
+          // マイID は uid の先頭 8 文字（友達検索用）
+          && (!('myId' in data) || (data.myId is string && data.myId.matches('[A-Za-z0-9]{8}') && uid.matches(data.myId + '.*')))
           && isText(data.displayName, 1, 40)
           && optText(data, 'iconURL', 2048)
           && (!('iconPath' in data) || data.iconPath == null
@@ -90,6 +108,21 @@ service cloud.firestore {
           && request.resource.data.encounterEnabled is bool
           && request.resource.data.blockedUserIds is list
           && request.resource.data.blockedUserIds.size() <= 500;
+      }
+
+      // 限定プロフィール。本人・友達・本人の端末が 5 回以上すれ違いを記録した相手だけが読める
+      match /closed/{docId} {
+        allow get: if isSelf(uid) || (signedIn() && (isFriendOf(uid) || encounteredEnough()));
+        allow create, update: if isSelf(uid) && docId == 'profile'
+          && request.resource.data.keys().hasOnly(['text', 'updatedAt'])
+          && isText(request.resource.data.text, 1, 1000)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isSelf(uid);
+
+        function encounteredEnough() {
+          let path = /databases/$(database)/documents/users/$(uid)/encounters/$(request.auth.uid);
+          return exists(path) && get(path).data.count >= 5;
+        }
       }
 
       // 自分の端末が記録したすれ違い（相手側の記録は相手の端末が書く）
@@ -171,6 +204,200 @@ service cloud.firestore {
     // アカウント削除時に自分の返信をまとめて探すためのコレクショングループ読み取り
     match /{path=**}/replies/{replyId} {
       allow read: if signedIn();
+    }
+
+    // ---------- 友達申請（friendRequests/{from}_{to}） ----------
+    match /friendRequests/{requestId} {
+      allow get: if signedIn() && idHasMe(requestId);
+      allow list: if signedIn()
+        && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'fromName', 'createdAt'])
+        && request.resource.data.from == request.auth.uid
+        && isText(request.resource.data.to, 1, 128)
+        && request.resource.data.to != request.auth.uid
+        && requestId == request.auth.uid + '_' + request.resource.data.to
+        && request.resource.data.fromName == myDisplayName()
+        && request.resource.data.createdAt == request.time;
+      allow delete: if signedIn()
+        && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+    }
+
+    // ---------- 友達（friendships/{小さい uid}_{大きい uid}） ----------
+    // 作れるのは「相手から申請が届いている」か「直前に近くで一緒にふるふるし、お互いが『つながる』を押した」ときだけ
+    match /friendships/{friendshipId} {
+      allow get: if signedIn() && idHasMe(friendshipId);
+      allow list: if signedIn() && request.auth.uid in resource.data.users;
+      allow create: if signedIn() && validFriendship(request.resource.data);
+      allow delete: if signedIn() && request.auth.uid in resource.data.users;
+
+      function validFriendship(data) {
+        return data.keys().hasOnly(['users', 'via', 'createdAt'])
+          && data.users is list && data.users.size() == 2
+          && data.users[0] is string && data.users[1] is string
+          && data.users[0] < data.users[1]
+          && friendshipId == data.users[0] + '_' + data.users[1]
+          && data.via in ['request', 'shake']
+          && data.createdAt == request.time
+          && ((data.users[0] == request.auth.uid && friendProof(data.users[1], data.via))
+            || (data.users[1] == request.auth.uid && friendProof(data.users[0], data.via)));
+      }
+
+      function friendProof(other, via) {
+        return (via == 'request' && exists(/databases/$(database)/documents/friendRequests/$(other + '_' + request.auth.uid)))
+          || (via == 'shake' && shookTogether(other));
+      }
+
+      function shookTogether(other) {
+        let mine = get(/databases/$(database)/documents/shakes/$(request.auth.uid)).data;
+        let theirs = get(/databases/$(database)/documents/shakes/$(other)).data;
+        return mine.at > request.time - duration.value(3, 'm')
+          && theirs.at > request.time - duration.value(3, 'm')
+          && math.abs(mine.lat - theirs.lat) < 0.003
+          && math.abs(mine.lng - theirs.lng) < 0.004
+          && other in mine.accepted
+          && request.auth.uid in theirs.accepted;
+      }
+    }
+
+    // ---------- ふるふるの合図（shakes/{uid}。振った瞬間の位置と時刻、「つながる」を押した相手） ----------
+    match /shakes/{uid} {
+      allow list: if signedIn() && request.query.limit <= 50;
+      allow create, update: if isSelf(uid) && validShake(request.resource.data)
+        && request.resource.data.at == request.time;
+      // 振ったあとに「つながる」を押した相手だけを書き足す
+      allow update: if isSelf(uid) && validShake(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['accepted']);
+      allow delete: if isSelf(uid);
+
+      function validShake(data) {
+        return data.keys().hasOnly(['lat', 'lng', 'geohash', 'name', 'at', 'accepted'])
+          && validLat(data.lat)
+          && validLng(data.lng)
+          && isText(data.geohash, 1, 12)
+          && isText(data.name, 1, 40)
+          && data.accepted is list && data.accepted.size() <= 10;
+      }
+    }
+
+    // ---------- イベント ----------
+    match /events/{eventId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validEvent(request.resource.data)
+        && request.resource.data.organizerId == request.auth.uid
+        && request.resource.data.organizerName == myDisplayName()
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && resource.data.organizerId == request.auth.uid
+        && validEvent(request.resource.data)
+        && request.resource.data.organizerId == resource.data.organizerId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if signedIn() && resource.data.organizerId == request.auth.uid;
+
+      function validEvent(data) {
+        return data.keys().hasOnly([
+            'organizerId', 'organizerName', 'title', 'description', 'placeName', 'lat', 'lng', 'geohash',
+            'startAt', 'endAt', 'minPeople', 'tags', 'aiSuggested', 'createdAt'
+          ])
+          && data.keys().hasAll([
+            'organizerId', 'organizerName', 'title', 'description', 'placeName', 'lat', 'lng', 'geohash',
+            'startAt', 'endAt', 'minPeople', 'tags', 'aiSuggested', 'createdAt'
+          ])
+          && isText(data.organizerName, 1, 40)
+          && isText(data.title, 1, 80)
+          && isText(data.description, 0, 800)
+          && isText(data.placeName, 1, 80)
+          && validLat(data.lat)
+          && validLng(data.lng)
+          && isText(data.geohash, 1, 12)
+          && data.startAt is timestamp
+          && data.endAt is timestamp
+          && data.startAt < data.endAt
+          && data.endAt <= data.startAt + duration.value(24, 'h')
+          && data.minPeople is int && data.minPeople >= 2 && data.minPeople <= 50
+          && data.tags is list && data.tags.size() <= 10
+          && data.aiSuggested is bool;
+      }
+
+      function eventData() {
+        return get(/databases/$(database)/documents/events/$(eventId)).data;
+      }
+
+      function isOrganizer() {
+        return eventData().organizerId == request.auth.uid;
+      }
+
+      // 開始 30 分前から終了までを「開催中」とみなす（集合の様子を主催者が見られるように）
+      function isLive() {
+        let e = eventData();
+        return request.time >= e.startAt - duration.value(30, 'm') && request.time <= e.endAt;
+      }
+
+      // 参加者（応募）。誰でも見られる
+      match /participants/{uid} {
+        allow read: if signedIn();
+        // イベントの作成と同時に主催者が参加するときにも通るよう、書き込み後の状態で確かめる
+        allow create: if isSelf(uid)
+          && existsAfter(/databases/$(database)/documents/events/$(eventId))
+          && request.resource.data.keys().hasOnly(['name', 'joinedAt'])
+          && request.resource.data.name == myDisplayName()
+          && request.resource.data.joinedAt == request.time;
+        allow delete: if isSelf(uid) || (signedIn() && isOrganizer());
+      }
+
+      // 開催中の参加者の位置。本人と主催者だけが読める
+      match /liveLocations/{uid} {
+        allow get: if isSelf(uid) || (signedIn() && isOrganizer());
+        allow list: if signedIn() && isOrganizer();
+        allow create, update: if isSelf(uid)
+          && exists(/databases/$(database)/documents/events/$(eventId)/participants/$(uid))
+          && isLive()
+          && request.resource.data.keys().hasOnly(['lat', 'lng', 'updatedAt'])
+          && validLat(request.resource.data.lat)
+          && validLng(request.resource.data.lng)
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isSelf(uid) || (signedIn() && isOrganizer());
+      }
+    }
+
+    // ---------- ふるふるの思い出（写っているメンバーだけが見られる。自分以外のメンバーは友達だけ） ----------
+    match /memories/{memoryId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+      allow create: if signedIn() && validMemory(request.resource.data);
+      // 撮った人以外のメンバーは、自分を外すことだけできる
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.memberIds
+        && request.auth.uid != resource.data.ownerId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberIds', 'memberNames'])
+        && request.resource.data.memberIds == resource.data.memberIds.removeAll([request.auth.uid])
+        && request.resource.data.memberNames is list
+        && request.resource.data.memberNames.size() == request.resource.data.memberIds.size();
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      // i 番目のメンバー（いなければ OK）は自分か友達で、名前は 40 文字以内
+      function memberOk(data, i) {
+        return data.memberIds.size() <= i
+          || (data.memberIds[i] is string
+            && data.memberNames[i] is string && data.memberNames[i].size() <= 40
+            && (data.memberIds[i] == request.auth.uid || isFriendOf(data.memberIds[i])));
+      }
+
+      function validMemory(data) {
+        return data.keys().hasOnly([
+            'ownerId', 'memberIds', 'memberNames', 'photoURL', 'photoPath', 'lat', 'lng', 'placeName', 'takenAt', 'createdAt'
+          ])
+          && data.ownerId == request.auth.uid
+          && data.memberIds is list && data.memberIds.size() >= 1 && data.memberIds.size() <= 5
+          && request.auth.uid in data.memberIds
+          && data.memberNames is list && data.memberNames.size() == data.memberIds.size()
+          && memberOk(data, 0) && memberOk(data, 1) && memberOk(data, 2) && memberOk(data, 3) && memberOk(data, 4)
+          && isText(data.photoURL, 1, 2048)
+          && data.photoPath is string && data.photoPath.matches('memories/' + request.auth.uid + '/[^/]+')
+          && validLat(data.lat)
+          && validLng(data.lng)
+          && isText(data.placeName, 0, 80)
+          && data.takenAt is timestamp
+          && data.createdAt == request.time;
+      }
     }
 
     // ---------- 通報（作成のみ。閲覧は Firebase コンソールから運営が行う） ----------

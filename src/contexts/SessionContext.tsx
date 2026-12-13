@@ -1,30 +1,36 @@
 import { FirebaseError } from "firebase/app";
-import { onAuthStateChanged, signInAnonymously, User } from "firebase/auth";
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { onIdTokenChanged, User } from "firebase/auth";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
 import { auth } from "../lib/firebase";
 import { DEFAULT_SETTINGS, UserProfile, UserSettings } from "../lib/models";
-import { subscribeProfile, subscribeSettings } from "../services/users";
+import { subscribeOwnProfile, subscribeSettings } from "../services/users";
 
-export type SessionStatus = "loading" | "error" | "needsOnboarding" | "ready";
+/**
+ * loading: 起動中 / signedOut: 未ログイン（ようこそ画面へ）/ error: 読み込み失敗
+ * needsOnboarding: ログイン済みでプロフィール未登録 / ready: 使える状態
+ */
+export type SessionStatus = "loading" | "signedOut" | "error" | "needsOnboarding" | "ready";
 
 type SessionValue = {
   status: SessionStatus;
   user: User | null;
+  /** 匿名アカウント（メールアドレス未登録）か */
+  isAnonymous: boolean;
+  email: string | null;
   profile: UserProfile | null;
   settings: UserSettings;
   blockedUserIds: ReadonlySet<string>;
   errorMessage: string | null;
   retry: () => void;
+  /** 直近で使えた状態の uid とプロフィール（アカウント削除の途中など、プロフィールが消えた瞬間の表示用） */
+  lastReady: { uid: string; profile: UserProfile } | null;
 };
 
 const SessionContext = createContext<SessionValue | null>(null);
 
 const describeError = (error: unknown): string => {
   if (error instanceof FirebaseError) {
-    if (error.code === "auth/operation-not-allowed" || error.code === "auth/admin-restricted-operation") {
-      return "ログインの準備ができていません。運営にお問い合わせください（匿名ログインが無効になっています）。";
-    }
     if (error.code === "auth/network-request-failed" || error.code === "unavailable") {
       return "通信できませんでした。電波の良いところで再度お試しください。";
     }
@@ -35,51 +41,45 @@ const describeError = (error: unknown): string => {
   return "読み込みに失敗しました。時間をおいて再度お試しください。";
 };
 
+type Loaded<T> = { uid: string; value: T };
+
 /**
  * ログイン状態・自分のプロフィール・設定をアプリ全体に配る。
- * 未ログインなら匿名ログインし、プロフィールがなければオンボーディングへ進める。
+ * 未ログインならようこそ画面（新規登録・ログイン・登録せずにはじめる）、プロフィールがなければオンボーディングへ進める。
  */
 export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const [authResolved, setAuthResolved] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [profileLoaded, setProfileLoaded] = useState(false);
-  const [settings, setSettings] = useState<UserSettings>(DEFAULT_SETTINGS);
-  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // メールアドレスの登録（匿名アカウントとの結びつけ）は同じ User のまま中身が変わるので、変化を数えて再計算する
+  const [authVersion, setAuthVersion] = useState(0);
+  const [profileState, setProfileState] = useState<Loaded<UserProfile | null> | null>(null);
+  const [settingsState, setSettingsState] = useState<Loaded<UserSettings> | null>(null);
+  const [lastReady, setLastReady] = useState<{ uid: string; profile: UserProfile } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
-    return onAuthStateChanged(auth, (nextUser) => {
-      setProfile(null);
-      setProfileLoaded(false);
-      setSettings(DEFAULT_SETTINGS);
-      setSettingsLoaded(false);
-      setUser(nextUser);
-      if (!nextUser) {
-        signInAnonymously(auth).catch(setError);
-      }
-    });
-  }, [attempt]);
+  useEffect(
+    () =>
+      onIdTokenChanged(auth, (nextUser) => {
+        setUser(nextUser);
+        setAuthVersion((v) => v + 1);
+        setAuthResolved(true);
+      }),
+    [attempt]
+  );
 
   const uid = user?.uid;
   useEffect(() => {
     if (!uid) return;
-    const unsubscribeProfile = subscribeProfile(
+    const unsubscribeProfile = subscribeOwnProfile(
       uid,
       (next) => {
-        setProfile(next);
-        setProfileLoaded(true);
+        setProfileState({ uid, value: next });
+        if (next) setLastReady({ uid, profile: next });
       },
       setError
     );
-    const unsubscribeSettings = subscribeSettings(
-      uid,
-      (next) => {
-        setSettings(next);
-        setSettingsLoaded(true);
-      },
-      setError
-    );
+    const unsubscribeSettings = subscribeSettings(uid, (next) => setSettingsState({ uid, value: next }), setError);
     return () => {
       unsubscribeProfile();
       unsubscribeSettings();
@@ -92,20 +92,31 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo<SessionValue>(() => {
+    const profileLoaded = !!uid && profileState?.uid === uid;
+    const settingsLoaded = !!uid && settingsState?.uid === uid;
+    const profile = profileLoaded ? (profileState?.value ?? null) : null;
+    const settings = settingsLoaded && settingsState ? settingsState.value : DEFAULT_SETTINGS;
     let status: SessionStatus;
-    if (error) status = "error";
-    else if (!user || !profileLoaded || !settingsLoaded) status = "loading";
+    if (!authResolved) status = "loading";
+    else if (!user) status = "signedOut";
+    else if (error) status = "error";
+    else if (!profileLoaded || !settingsLoaded) status = "loading";
     else status = profile ? "ready" : "needsOnboarding";
     return {
       status,
       user,
+      isAnonymous: user?.isAnonymous ?? false,
+      email: user?.email ?? null,
       profile,
       settings,
       blockedUserIds: new Set(settings.blockedUserIds),
       errorMessage: error ? describeError(error) : null,
       retry,
+      lastReady,
     };
-  }, [error, user, profile, profileLoaded, settings, settingsLoaded, retry]);
+    // authVersion: 同じ User のまま isAnonymous / email が変わったときに作り直す
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authResolved, user, authVersion, uid, profileState, settingsState, lastReady, error, retry]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
@@ -123,12 +134,8 @@ export const useSession = (): SessionValue => {
  */
 export const useReadySession = () => {
   const session = useSession();
-  const last = useRef<{ uid: string; profile: UserProfile } | null>(null);
-  if (session.user && session.profile) {
-    last.current = { uid: session.user.uid, profile: session.profile };
-  }
-  if (!last.current) {
+  if (!session.lastReady) {
     throw new Error("プロフィール登録前の画面で useReadySession が呼ばれました");
   }
-  return { ...session, uid: last.current.uid, profile: last.current.profile };
+  return { ...session, uid: session.lastReady.uid, profile: session.lastReady.profile };
 };

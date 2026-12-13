@@ -35,7 +35,7 @@ beforeEach(async () => {
 const storageOf = (uid: string | null) =>
   uid ? env.authenticatedContext(uid).storage() : env.unauthenticatedContext().storage();
 
-describe.each(["posts", "icons"])("%s/", (folder) => {
+describe.each(["posts", "icons", "memories"])("%s/", (folder) => {
   it("自分のフォルダに画像をアップロードできる", async () => {
     await assertSucceeds(uploadBytes(ref(storageOf("alice"), `${folder}/alice/a.jpg`), image, jpeg));
   });

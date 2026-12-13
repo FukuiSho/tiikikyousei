@@ -4,14 +4,10 @@ import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import Animated, {
-  cancelAnimation,
-  Easing,
   interpolate,
   interpolateColor,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
-  withRepeat,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -26,20 +22,15 @@ import { DISPLAY_NAME_MAX, ICON_IMAGE_SIZE, ONE_MESSAGE_MAX } from "@/src/lib/co
 import { DEFAULT_SETTINGS } from "@/src/lib/models";
 import { validateDisplayName, validateOneMessage } from "@/src/lib/validation";
 import { enterDown, enterPop, enterUp, exitFade, exitPop, haptic } from "@/src/motion";
+import { getPendingNickname } from "@/src/services/auth";
 import { chooseImageSource, deleteImage, pickImage, PickedImage, uploadImage } from "@/src/services/images";
 import { createProfile, setEncounterEnabled } from "@/src/services/users";
 import { colors, elevation, fontSize, glow, gradients, MIN_TOUCH, radius, spacing } from "@/src/theme";
 
-/** ゆっくり浮き沈みするロゴと、その後ろで呼吸するように広がる光の輪 */
+/** ロゴと、その後ろの光の輪（動き続ける演出はしない） */
 function HeroLogo() {
-  const reduceMotion = useReducedMotion();
-  const float = useSharedValue(0);
+  const float = useSharedValue(0.5);
 
-  useEffect(() => {
-    if (reduceMotion) return;
-    float.value = withRepeat(withTiming(1, { duration: 2400, easing: Easing.inOut(Easing.sin) }), -1, true);
-    return () => cancelAnimation(float);
-  }, [float, reduceMotion]);
 
   const logoStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -8 * float.value }, { rotate: `${(float.value - 0.5) * 6}deg` }],
@@ -69,10 +60,11 @@ function HeroLogo() {
 
 /** 初回起動時のニックネーム登録 */
 export default function OnboardingScreen() {
-  const { user } = useSession();
+  const { user, isAnonymous } = useSession();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [name, setName] = useState("");
+  // メールで新規登録したときに入力したニックネームを初期値にする
+  const [name, setName] = useState(() => getPendingNickname() ?? user?.displayName ?? "");
   const [oneMessage, setOneMessage] = useState("");
   const [icon, setIcon] = useState<PickedImage | null>(null);
   const [agreed, setAgreed] = useState(false);
@@ -260,7 +252,9 @@ export default function OnboardingScreen() {
           <Button title="はじめる" icon="sparkles" onPress={start} loading={busy} />
         </Animated.View>
         <Animated.Text entering={enterUp(7)} style={styles.note}>
-          メールアドレスなどの登録は不要です。この端末に匿名のアカウントが作られます。
+          {isAnonymous
+            ? "メールアドレスなどの登録は不要です。あとから設定画面でメールアドレスを登録できます。"
+            : "登録したメールアドレスとパスワードで、ほかの端末からもログインできます。"}
         </Animated.Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -372,7 +366,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   checkboxError: { borderColor: colors.danger },
-  checkFill: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
+  checkFill: { ...StyleSheet.absoluteFill, alignItems: "center", justifyContent: "center" },
   agreeText: { fontSize: fontSize.md, color: colors.text, flex: 1, lineHeight: 22 },
   link: { color: colors.primary, fontWeight: "800", textDecorationLine: "underline" },
   error: { fontSize: fontSize.sm, color: colors.danger, fontWeight: "600", marginLeft: spacing.xs },

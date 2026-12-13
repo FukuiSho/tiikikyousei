@@ -2,7 +2,20 @@
  * Firestore のドキュメント → アプリ内のモデル への変換。
  * 旧バージョン（プロトタイプ）の投稿形式（coordinates / userID / timestamp / reactions{絵文字: {userIds}}）も読めるようにしている。
  */
-import type { Encounter, Post, Reply, UserProfile, UserSettings } from "./models";
+import { myIdFromUid } from "./ids";
+import type {
+  CommunityEvent,
+  Encounter,
+  FriendRequest,
+  Friendship,
+  LiveLocation,
+  Memory,
+  Participant,
+  Post,
+  Reply,
+  UserProfile,
+  UserSettings,
+} from "./models";
 import { DEFAULT_SETTINGS } from "./models";
 import { isReactionType, ReactionMap } from "./reactions";
 import { toDate } from "./time";
@@ -68,6 +81,7 @@ export const toReply = (postId: string, id: string, data: Data): Reply => ({
 
 export const toProfile = (uid: string, data: Data): UserProfile => ({
   uid,
+  myId: str(data.myId) || myIdFromUid(uid),
   displayName: str(data.displayName, "名無し"),
   iconURL: strOrNull(data.iconURL),
   iconPath: strOrNull(data.iconPath),
@@ -105,3 +119,83 @@ export const byNewest = <T extends { createdAt: Date | null }>(a: T, b: T): numb
 /** 古い順（返信の並び） */
 export const byOldest = <T extends { createdAt: Date | null }>(a: T, b: T): number =>
   (a.createdAt?.getTime() ?? Number.MAX_SAFE_INTEGER) - (b.createdAt?.getTime() ?? Number.MAX_SAFE_INTEGER);
+
+const strList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+
+export const toFriendRequest = (id: string, data: Data): FriendRequest => ({
+  id,
+  from: str(data.from),
+  to: str(data.to),
+  fromName: str(data.fromName, "名無し"),
+  createdAt: toDate(data.createdAt),
+});
+
+export const toFriendship = (id: string, data: Data): Friendship | null => {
+  const users = strList(data.users);
+  if (users.length !== 2) return null;
+  return {
+    id,
+    users: [users[0], users[1]],
+    via: data.via === "shake" ? "shake" : "request",
+    createdAt: toDate(data.createdAt),
+  };
+};
+
+/** 日時や位置が欠けたイベントは表示できないので null */
+export const toEvent = (id: string, data: Data): CommunityEvent | null => {
+  const latitude = num(data.lat);
+  const longitude = num(data.lng);
+  const startAt = toDate(data.startAt);
+  const endAt = toDate(data.endAt);
+  if (latitude === null || longitude === null || !startAt || !endAt) return null;
+  return {
+    id,
+    organizerId: str(data.organizerId),
+    organizerName: str(data.organizerName, "名無し"),
+    title: str(data.title, "イベント"),
+    description: str(data.description),
+    placeName: str(data.placeName),
+    latitude,
+    longitude,
+    startAt,
+    endAt,
+    minPeople: num(data.minPeople) ?? 2,
+    tags: strList(data.tags),
+    aiSuggested: data.aiSuggested === true,
+    createdAt: toDate(data.createdAt),
+  };
+};
+
+export const toParticipant = (uid: string, data: Data): Participant => ({
+  uid,
+  name: str(data.name, "名無し"),
+  joinedAt: toDate(data.joinedAt),
+});
+
+export const toLiveLocation = (uid: string, data: Data): LiveLocation | null => {
+  const latitude = num(data.lat);
+  const longitude = num(data.lng);
+  if (latitude === null || longitude === null) return null;
+  return { uid, latitude, longitude, updatedAt: toDate(data.updatedAt) };
+};
+
+export const toMemory = (id: string, data: Data): Memory | null => {
+  const latitude = num(data.lat);
+  const longitude = num(data.lng);
+  const photoURL = strOrNull(data.photoURL);
+  if (latitude === null || longitude === null || !photoURL) return null;
+  return {
+    id,
+    ownerId: str(data.ownerId),
+    memberIds: strList(data.memberIds),
+    memberNames: strList(data.memberNames),
+    photoURL,
+    photoPath: str(data.photoPath),
+    latitude,
+    longitude,
+    placeName: str(data.placeName),
+    takenAt: toDate(data.takenAt) ?? toDate(data.createdAt),
+    createdAt: toDate(data.createdAt),
+  };
+};

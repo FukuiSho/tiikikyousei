@@ -10,10 +10,14 @@ import { Button } from "@/src/components/Button";
 import { confirm } from "@/src/components/actionSheet";
 import { PressableScale } from "@/src/components/ui/PressableScale";
 import { useReadySession } from "@/src/contexts/SessionContext";
+import { useAsyncAction } from "@/src/hooks/useAsyncAction";
 import { useModerationActions } from "@/src/hooks/useModerationActions";
 import { useUserProfile } from "@/src/hooks/useUserProfile";
 import { enterFade, enterUp, exitFade, haptic, layoutSpring } from "@/src/motion";
-import { deleteAccount } from "@/src/services/account";
+import { deleteAccount, RecentLoginRequiredError } from "@/src/services/account";
+import { signOutUser } from "@/src/services/auth";
+import { clearPresence } from "@/src/services/encounters";
+import { clearShake } from "@/src/services/furufuru";
 import { setEncounterEnabled } from "@/src/services/users";
 import { colors, elevation, fontSize, MIN_TOUCH, radius, spacing } from "@/src/theme";
 
@@ -61,11 +65,12 @@ function BlockedRow({ uid, onUnblock }: { uid: string; onUnblock: () => void }) 
 }
 
 export default function SettingsScreen() {
-  const { uid, profile, settings } = useReadySession();
+  const { uid, profile, settings, isAnonymous, email } = useReadySession();
   const { unblock } = useModerationActions();
   const router = useRouter();
   const [toggling, setToggling] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const { busy: signingOut, run: runSignOut } = useAsyncAction();
 
   const toggleEncounter = async (enabled: boolean) => {
     setToggling(true);
@@ -77,6 +82,49 @@ export default function SettingsScreen() {
     } finally {
       setToggling(false);
     }
+  };
+
+  const signOutNow = () =>
+    runSignOut(async () => {
+      // ログアウトすると書き込めなくなるので、公開中の現在地とふるふるの合図を先に消しておく
+      await Promise.all([clearPresence(uid).catch(() => undefined), clearShake(uid)]);
+      await signOutUser();
+      // 画面の切り替えはセッションの状態変化（未ログイン）で自動的に行われる
+    }, "ログアウトできませんでした");
+
+  // 匿名のままログアウトすると誰も戻れないデータが残るので、アカウントごと削除してから抜ける
+  const confirmAnonymousSignOut = async () => {
+    const ok = await confirm(
+      "本当にログアウトしますか？",
+      "この操作は取り消せません。ログアウトすると、このアカウントとデータ（プロフィール・投稿・すれ違いや友達の記録・写真）は削除されます。",
+      "削除してログアウト"
+    );
+    if (ok) runSignOut(() => deleteAccount(uid, profile.iconPath), "ログアウトできませんでした");
+  };
+
+  const logout = async () => {
+    if (!isAnonymous) {
+      const ok = await confirm(
+        "ログアウトしますか？",
+        "登録したメールアドレスとパスワードで、いつでもまたログインできます。",
+        "ログアウト",
+        false
+      );
+      if (ok) signOutNow();
+      return;
+    }
+    // 匿名のままログアウトすると戻る手段がないので、強く確認してメールアドレスの登録を勧める
+    haptic.warning();
+    Alert.alert(
+      "このアカウントに戻れなくなります",
+      "メールアドレスを登録していないため、ログアウトすると二度とこのアカウントに戻れません。ログアウトの際にデータは削除されます。",
+      [
+        { text: "メールアドレスを登録する", onPress: () => router.push("/auth/signup") },
+        { text: "キャンセル", style: "cancel" },
+        { text: "ログアウトする", style: "destructive", onPress: confirmAnonymousSignOut },
+      ],
+      { cancelable: true }
+    );
   };
 
   const removeAccount = async () => {
@@ -91,10 +139,13 @@ export default function SettingsScreen() {
     setDeleting(true);
     try {
       await deleteAccount(uid, profile.iconPath);
-      // 削除後は新しい匿名アカウントで最初の登録画面に戻る
+      // 削除後はセッションが未ログインに変わり、ようこそ画面に戻る
     } catch (error) {
       console.warn("アカウント削除に失敗しました", error);
-      Alert.alert("削除できませんでした", "通信状況を確認して、もう一度お試しください。");
+      Alert.alert(
+        "削除できませんでした",
+        error instanceof RecentLoginRequiredError ? error.message : "通信状況を確認して、もう一度お試しください。"
+      );
       setDeleting(false);
     }
   };
@@ -164,13 +215,48 @@ export default function SettingsScreen() {
       </Section>
 
       <Section index={3} icon="person-circle-outline" title="アカウント">
-        <View style={styles.accountBody}>
-          <View style={styles.accountNote}>
-            <IconBubble name="warning-outline" tone="danger" />
-            <Text style={[styles.itemNote, styles.grow]}>
-              この端末の匿名アカウントです。アプリを削除したり端末を変えたりすると、同じアカウントには戻れません。
-            </Text>
+        {isAnonymous ? (
+          <View style={styles.upgradeCard}>
+            <View style={styles.accountNote}>
+              <IconBubble name="shield-checkmark-outline" />
+              <View style={styles.grow}>
+                <Text style={styles.itemTitle}>メールアドレスを登録してアカウントを守る</Text>
+                <Text style={[styles.itemNote, styles.upgradeNote]}>
+                  いまは登録なしで使っています。機種変更やアプリの削除をすると、このアカウントのデータには二度と戻れません。
+                  登録しても今のデータはそのまま使えます。
+                </Text>
+              </View>
+            </View>
+            <Button title="メールアドレスを登録" icon="mail-outline" onPress={() => router.push("/auth/signup")} />
           </View>
+        ) : (
+          <View style={styles.row}>
+            <IconBubble name="mail-outline" />
+            <View style={styles.grow}>
+              <Text style={styles.itemCaption}>登録したメールアドレス</Text>
+              <Text style={styles.itemTitle} numberOfLines={1}>
+                {email ?? "-"}
+              </Text>
+            </View>
+          </View>
+        )}
+        <PressableScale
+          onPress={logout}
+          disabled={signingOut}
+          haptic="select"
+          scaleTo={0.98}
+          style={[styles.row, styles.divided, signingOut && styles.dim]}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: signingOut, busy: signingOut }}
+        >
+          <IconBubble name="log-out-outline" tone="muted" />
+          <Text style={[styles.itemTitle, styles.grow]}>ログアウト</Text>
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        </PressableScale>
+        <View style={[styles.accountBody, styles.divided]}>
+          <Text style={styles.itemNote}>
+            プロフィール・投稿・すれ違いの記録などをすべて削除して退会します。
+          </Text>
           <Button title="アカウントを削除" icon="trash-outline" variant="danger" onPress={removeAccount} loading={deleting} />
         </View>
       </Section>
@@ -222,6 +308,16 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   blockedName: { flex: 1, fontSize: fontSize.md, fontWeight: "600", color: colors.text },
-  accountBody: { gap: spacing.lg, paddingVertical: spacing.md },
+  accountBody: { gap: spacing.md, paddingVertical: spacing.md },
   accountNote: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md },
+  upgradeCard: {
+    gap: spacing.md,
+    marginVertical: spacing.md,
+    padding: spacing.md + 2,
+    borderRadius: radius.lg,
+    backgroundColor: colors.primarySoft,
+  },
+  upgradeNote: { marginTop: spacing.xs },
+  itemCaption: { fontSize: fontSize.xs, color: colors.textMuted, fontWeight: "600", marginBottom: 2 },
+  dim: { opacity: 0.5 },
 });

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
+import { useIsFocused, useRouter } from "expo-router";
 import React, { useEffect, useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Animated, {
@@ -15,8 +15,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
-import { Avatar } from "@/src/components/Avatar";
-import { EmptyState } from "@/src/components/EmptyState";
+import { EncounterPersonRow } from "@/src/components/social/EncounterPersonRow";
+import { EncounterRoom, ROOM_CAPACITY } from "@/src/components/social/EncounterRoom";
+import { EncounterWelcomeCard } from "@/src/components/social/EncounterWelcomeCard";
 import { StatRow } from "@/src/components/StatCard";
 import { FloatingHeader, LargeTitle, useHeaderSpace, useScrollY } from "@/src/components/ui/CollapsingHeader";
 import { useTabBarSpace } from "@/src/components/ui/FloatingTabBar";
@@ -24,11 +25,10 @@ import { PressableScale } from "@/src/components/ui/PressableScale";
 import { Skeleton, SkeletonCard } from "@/src/components/ui/Skeleton";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useEncounters } from "@/src/hooks/useEncounters";
-import { useUserProfile } from "@/src/hooks/useUserProfile";
+import { useEncounterWelcome } from "@/src/hooks/useEncounterWelcome";
+import { useFriends } from "@/src/hooks/useFriends";
 import { summarizeEncounters } from "@/src/lib/encounter";
-import type { Encounter } from "@/src/lib/models";
-import { formatRelativeTime } from "@/src/lib/time";
-import { enterDown, enterFade, enterUp, layoutSpring } from "@/src/motion";
+import { enterDown, enterFade, exitFade, layoutSpring } from "@/src/motion";
 import { colors, elevation, fontSize, gradients, radius, spacing } from "@/src/theme";
 
 /** スクロールより遅れて流れる、上部の淡いグラデーション */
@@ -87,48 +87,6 @@ function EncounterOffNotice({ onPress }: { onPress: () => void }) {
   );
 }
 
-function EncounterRow({ encounter, index, onPress }: { encounter: Encounter; index: number; onPress: () => void }) {
-  const profile = useUserProfile(encounter.uid);
-  // 退会済みのユーザーは一覧に出さない
-  if (profile === null) return null;
-  const name = profile?.displayName ?? "読み込み中…";
-  const lastSeen = formatRelativeTime(encounter.lastAt);
-  return (
-    // 最初の画面分だけ順番に遅らせ、スクロールで現れる行はすぐ出す
-    <Animated.View entering={enterUp(index < 12 ? index : 0)}>
-      <PressableScale
-        onPress={onPress}
-        disabled={!profile}
-        scaleTo={0.97}
-        style={styles.row}
-        accessibilityRole="button"
-        accessibilityLabel={`${name}、${encounter.count}回すれ違い、最後は${lastSeen}`}
-      >
-        <Avatar uri={profile?.iconURL} name={profile?.displayName} size={52} />
-        <View style={styles.rowBody}>
-          <Text style={styles.name} numberOfLines={1}>
-            {name}
-          </Text>
-          {profile?.oneMessage ? (
-            <Text style={styles.message} numberOfLines={1}>
-              {profile.oneMessage}
-            </Text>
-          ) : null}
-          <View style={styles.metaRow}>
-            <Ionicons name="time-outline" size={12} color={colors.textMuted} />
-            <Text style={styles.meta}>{lastSeen}</Text>
-          </View>
-        </View>
-        <View style={styles.countPill}>
-          <Text style={styles.countValue}>{encounter.count}</Text>
-          <Text style={styles.countUnit}>回目</Text>
-        </View>
-        <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-      </PressableScale>
-    </Animated.View>
-  );
-}
-
 /** 読み込み中の形 */
 function LoadingList() {
   return (
@@ -147,7 +105,9 @@ const Separator = () => <View style={styles.separator} />;
 export default function EncountersScreen() {
   const { uid, settings, blockedUserIds } = useReadySession();
   const { encounters, loading, error } = useEncounters(uid);
+  const { friendIds } = useFriends(uid);
   const router = useRouter();
+  const isFocused = useIsFocused();
   const { scrollY, onScroll } = useScrollY();
   const headerSpace = useHeaderSpace();
   const tabBarSpace = useTabBarSpace();
@@ -156,7 +116,58 @@ export default function EncountersScreen() {
     () => encounters.filter((e) => !blockedUserIds.has(e.uid)),
     [encounters, blockedUserIds]
   );
+  const visitors = useMemo(() => visible.slice(0, ROOM_CAPACITY), [visible]);
+  const { welcome, entered, ready, enter } = useEncounterWelcome(uid, visible, loading);
+  const newUids = useMemo(() => new Set(welcome?.uids ?? []), [welcome]);
   const stats = summarizeEncounters(visible, new Date());
+  const openProfile = (id: string) => router.push({ pathname: "/user/[id]", params: { id } });
+
+  const roomEmpty = settings.encounterEnabled
+    ? {
+        icon: "footsteps-outline" as const,
+        title: "まだ誰も来ていません",
+        message:
+          "アプリを開いたまま出かけると、近く（約30m以内）にいた人がこの部屋に遊びに来ます。記録はあなただけが見られます。",
+      }
+    : {
+        icon: "pause-circle-outline" as const,
+        title: "すれ違いはオフです",
+        message: "オンにすると、すれ違った人がこの部屋に遊びに来ます。",
+      };
+
+  const roomArea =
+    loading || !ready ? (
+      <View style={styles.roomSkeleton} />
+    ) : welcome && !entered ? (
+      <EncounterWelcomeCard welcome={welcome} onEnter={enter} />
+    ) : (
+      <Animated.View entering={enterFade()} exiting={exitFade} style={styles.roomSection}>
+        <View style={styles.roomHeading}>
+          {visible.length > 0 ? (
+            <Text style={styles.roomTitle}>
+              これまでに <Text style={styles.roomCount}>{visible.length}</Text> 人とすれ違いました
+            </Text>
+          ) : (
+            <Text style={styles.roomTitle}>あなたの部屋</Text>
+          )}
+          <Text style={styles.roomNote}>
+            {visible.length > ROOM_CAPACITY
+              ? `最近の${ROOM_CAPACITY}人が遊びに来ています。押すとプロフィールが見られます`
+              : visible.length > 0
+                ? "訪問者を押すと、プロフィールが見られます"
+                : "すれ違った人がここに遊びに来ます"}
+          </Text>
+        </View>
+        <EncounterRoom
+          visitors={visitors}
+          friendIds={friendIds}
+          newUids={newUids}
+          active={isFocused}
+          empty={roomEmpty}
+          onOpenProfile={openProfile}
+        />
+      </Animated.View>
+    );
 
   return (
     <View style={styles.screen}>
@@ -171,7 +182,7 @@ export default function EncountersScreen() {
         contentContainerStyle={[styles.content, { paddingTop: headerSpace, paddingBottom: tabBarSpace + spacing.lg }]}
         ListHeaderComponent={
           <View style={styles.header}>
-            <LargeTitle title="すれ違い" subtitle="近くにいた人との出会いの記録" scrollY={scrollY} />
+            <LargeTitle title="ホーム" subtitle="すれ違った人があなたの部屋に遊びに来ます" scrollY={scrollY} />
             {!settings.encounterEnabled && <EncounterOffNotice onPress={() => router.push("/settings")} />}
             {error && (
               <Animated.View entering={enterDown()} style={styles.error}>
@@ -179,6 +190,7 @@ export default function EncountersScreen() {
                 <Text style={styles.errorText}>記録を読み込めませんでした。通信状況を確認してください。</Text>
               </Animated.View>
             )}
+            {roomArea}
             {loading ? (
               <View style={styles.statSkeletons}>
                 {[0, 1, 2].map((i) => (
@@ -204,30 +216,19 @@ export default function EncountersScreen() {
             )}
           </View>
         }
-        ListEmptyComponent={
-          loading ? (
-            <LoadingList />
-          ) : (
-            <EmptyState
-              icon="footsteps-outline"
-              title="まだ誰ともすれ違っていません"
-              message={
-                "アプリを開いたまま出かけると、近く（約30m以内）にいた利用者が記録されます。\n" +
-                "記録はあなただけが見られます。"
-              }
-            />
-          )
-        }
+        // 誰もいないときの案内は部屋の中に出す
+        ListEmptyComponent={loading ? <LoadingList /> : undefined}
         renderItem={({ item, index }) => (
-          <EncounterRow
+          <EncounterPersonRow
             encounter={item}
             index={index}
-            onPress={() => router.push({ pathname: "/user/[id]", params: { id: item.uid } })}
+            isFriend={friendIds.has(item.uid)}
+            onPress={() => openProfile(item.uid)}
           />
         )}
         ItemSeparatorComponent={Separator}
       />
-      <FloatingHeader title="すれ違い" scrollY={scrollY} />
+      <FloatingHeader title="ホーム" scrollY={scrollY} />
     </View>
   );
 }
@@ -298,32 +299,12 @@ const styles = StyleSheet.create({
   sectionDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary },
   sectionTitle: { fontSize: fontSize.sm, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.3 },
 
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radius.xl,
-    padding: spacing.md,
-    paddingRight: spacing.sm,
-    ...elevation.sm,
-  },
-  rowBody: { flex: 1, gap: 3 },
-  name: { fontSize: fontSize.md, fontWeight: "800", color: colors.text },
-  message: { fontSize: fontSize.sm, color: colors.textSecondary },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 4 },
-  meta: { fontSize: fontSize.xs, color: colors.textMuted, fontWeight: "600" },
-  countPill: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    gap: 1,
-    backgroundColor: colors.primarySoft,
-    borderRadius: radius.pill,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs + 1,
-  },
-  countValue: { fontSize: fontSize.lg, fontWeight: "900", color: colors.primary, fontVariant: ["tabular-nums"] },
-  countUnit: { fontSize: fontSize.xs, fontWeight: "800", color: colors.primaryDeep },
+  roomSection: { gap: spacing.md },
+  roomHeading: { gap: 2, paddingHorizontal: spacing.xs },
+  roomTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.text },
+  roomCount: { fontSize: fontSize.xxl, fontWeight: "900", color: colors.primary, fontVariant: ["tabular-nums"] },
+  roomNote: { fontSize: fontSize.xs + 1, color: colors.textMuted, fontWeight: "600" },
+  roomSkeleton: { width: "100%", aspectRatio: 1, borderRadius: radius.xxl, backgroundColor: colors.skeleton },
 
   skeletons: { gap: spacing.md },
   skeletonCard: { ...elevation.sm },

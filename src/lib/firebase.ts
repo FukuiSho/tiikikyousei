@@ -18,7 +18,8 @@ const firebaseConfig = {
   storageBucket:
     process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET ?? "kyouseidb-6e400.firebasestorage.app",
   messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID ?? "303304465881",
-  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
+  // AI（Firebase AI Logic）の呼び出しに必要。Firebase に登録済みの Web アプリの ID
+  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID ?? "1:303304465881:web:10dfcc05f6b62676ed4dc8",
 };
 
 export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
