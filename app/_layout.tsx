@@ -88,6 +88,7 @@ function RootNavigator() {
           <Stack.Screen name="friends/add" options={{ ...MODAL, title: "友達を追加" }} />
           <Stack.Screen name="event/new" options={{ ...MODAL, title: "イベントを募集", gestureEnabled: Platform.OS === "ios" }} />
           <Stack.Screen name="event/[id]" options={{ title: "イベント" }} />
+          <Stack.Screen name="demo" options={{ title: "デモを体験" }} />
         </Stack.Protected>
 
         <Stack.Screen name="terms" options={{ ...MODAL, title: "利用規約とガイドライン" }} />

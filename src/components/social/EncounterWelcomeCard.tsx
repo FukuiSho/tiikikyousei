@@ -9,9 +9,13 @@ import { useUserProfile } from "../../hooks/useUserProfile";
 import { enterPop, enterUp, exitFade } from "../../motion";
 import { colors, fontSize, glow, gradients, HIT_SLOP, radius, spacing } from "../../theme";
 import { Avatar } from "../Avatar";
+import { Garland } from "../home/RoomIllustration";
 import { PressableScale } from "../ui/PressableScale";
 
 const STACK_MAX = 5;
+/** 緑のカードの上で目立ちすぎない、白の濃淡の旗 */
+const GARLAND_COLORS = [colors.white] as const;
+const GARLAND_OPACITY = [0.95, 0.55, 0.8] as const;
 const STACK_AVATAR = 44;
 
 function StackedAvatar({ uid, index }: { uid: string; index: number }) {
@@ -35,6 +39,9 @@ export function EncounterWelcomeCard({ welcome, onEnter }: { welcome: EncounterW
         end={{ x: 1, y: 1 }}
         style={[StyleSheet.absoluteFill, styles.radius]}
       />
+      <View pointerEvents="none" style={styles.garland}>
+        <Garland palette={GARLAND_COLORS} opacities={GARLAND_OPACITY} />
+      </View>
       <PressableScale
         onPress={onEnter}
         hitSlop={HIT_SLOP}
@@ -82,10 +89,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: spacing.sm,
     borderRadius: radius.xxl,
-    paddingVertical: spacing.xxl,
+    paddingTop: spacing.xxl + spacing.xl,
+    paddingBottom: spacing.xxl,
     paddingHorizontal: spacing.xl,
   },
   radius: { borderRadius: radius.xxl },
+  // 閉じるボタンに重ならないよう、左右を空けて吊るす
+  garland: { position: "absolute", top: spacing.md, left: spacing.xxl + spacing.lg, right: spacing.xxl + spacing.lg },
   close: {
     position: "absolute",
     top: spacing.md,

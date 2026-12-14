@@ -1,33 +1,24 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused, useRouter } from "expo-router";
-import React, { useEffect, useMemo } from "react";
+import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import Animated, {
-  cancelAnimation,
-  Easing,
-  interpolate,
-  SharedValue,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+import Animated, { interpolate, SharedValue, useAnimatedStyle } from "react-native-reanimated";
 
+import { dayPeriod, summarizeToday } from "@/src/components/home/homeLogic";
+import { HomeSummary } from "@/src/components/home/HomeSummary";
+import { RoomSkeleton, RowSkeletons, SummarySkeleton } from "@/src/components/home/HomeSkeleton";
+import { useNow } from "@/src/components/home/useNow";
 import { EncounterPersonRow } from "@/src/components/social/EncounterPersonRow";
 import { EncounterRoom, ROOM_CAPACITY } from "@/src/components/social/EncounterRoom";
 import { EncounterWelcomeCard } from "@/src/components/social/EncounterWelcomeCard";
-import { StatRow } from "@/src/components/StatCard";
 import { FloatingHeader, LargeTitle, useHeaderSpace, useScrollY } from "@/src/components/ui/CollapsingHeader";
 import { useTabBarSpace } from "@/src/components/ui/FloatingTabBar";
 import { PressableScale } from "@/src/components/ui/PressableScale";
-import { Skeleton, SkeletonCard } from "@/src/components/ui/Skeleton";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useEncounters } from "@/src/hooks/useEncounters";
 import { useEncounterWelcome } from "@/src/hooks/useEncounterWelcome";
 import { useFriends } from "@/src/hooks/useFriends";
-import { summarizeEncounters } from "@/src/lib/encounter";
 import { enterDown, enterFade, exitFade, layoutSpring } from "@/src/motion";
 import { colors, elevation, fontSize, gradients, radius, spacing } from "@/src/theme";
 
@@ -43,22 +34,8 @@ function HeroWash({ scrollY }: { scrollY: SharedValue<number> }) {
   );
 }
 
-/** すれ違いがオフのときの案内。アイコンの周りに波紋が広がる */
+/** すれ違いがオフのときの案内（記録が残っている人向け。誰もいないときは部屋の中で案内する） */
 function EncounterOffNotice({ onPress }: { onPress: () => void }) {
-  const reduceMotion = useReducedMotion();
-  const pulse = useSharedValue(0);
-
-  useEffect(() => {
-    if (reduceMotion) return;
-    pulse.value = withRepeat(withTiming(1, { duration: 1700, easing: Easing.out(Easing.quad) }), -1, false);
-    return () => cancelAnimation(pulse);
-  }, [pulse, reduceMotion]);
-
-  const ripple = useAnimatedStyle(() => ({
-    opacity: interpolate(pulse.value, [0, 1], [0.5, 0]),
-    transform: [{ scale: interpolate(pulse.value, [0, 1], [1, 1.9]) }],
-  }));
-
   return (
     <Animated.View entering={enterDown()}>
       <PressableScale
@@ -68,18 +45,15 @@ function EncounterOffNotice({ onPress }: { onPress: () => void }) {
         accessibilityRole="button"
         accessibilityLabel="すれ違い機能はオフです。設定を開く"
       >
-        <View style={styles.noticeIconArea}>
-          {!reduceMotion && <Animated.View style={[styles.noticeRipple, ripple]} />}
-          <LinearGradient colors={gradients.sunrise} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.noticeIcon}>
-            <Ionicons name="pause" size={20} color={colors.white} />
-          </LinearGradient>
-        </View>
+        <LinearGradient colors={gradients.sunrise} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.noticeIcon}>
+          <Ionicons name="pause" size={18} color={colors.white} />
+        </LinearGradient>
         <View style={styles.noticeBody}>
           <Text style={styles.noticeTitle}>すれ違い機能はオフです</Text>
-          <Text style={styles.noticeText}>オンにすると記録が始まります。</Text>
+          <Text style={styles.noticeText}>オンにすると、新しい訪問者がまた来るようになります。</Text>
         </View>
         <View style={styles.noticeAction}>
-          <Text style={styles.noticeActionText}>設定を開く</Text>
+          <Text style={styles.noticeActionText}>設定</Text>
           <Ionicons name="chevron-forward" size={14} color={colors.accent} />
         </View>
       </PressableScale>
@@ -87,27 +61,15 @@ function EncounterOffNotice({ onPress }: { onPress: () => void }) {
   );
 }
 
-/** 読み込み中の形 */
-function LoadingList() {
-  return (
-    <View style={styles.skeletons}>
-      {[0, 1, 2, 3].map((i) => (
-        <Animated.View key={i} entering={enterFade(i * 70)}>
-          <SkeletonCard style={styles.skeletonCard} />
-        </Animated.View>
-      ))}
-    </View>
-  );
-}
-
 const Separator = () => <View style={styles.separator} />;
 
 export default function EncountersScreen() {
-  const { uid, settings, blockedUserIds } = useReadySession();
+  const { uid, profile, settings, blockedUserIds } = useReadySession();
   const { encounters, loading, error } = useEncounters(uid);
   const { friendIds } = useFriends(uid);
   const router = useRouter();
   const isFocused = useIsFocused();
+  const now = useNow();
   const { scrollY, onScroll } = useScrollY();
   const headerSpace = useHeaderSpace();
   const tabBarSpace = useTabBarSpace();
@@ -119,43 +81,52 @@ export default function EncountersScreen() {
   const visitors = useMemo(() => visible.slice(0, ROOM_CAPACITY), [visible]);
   const { welcome, entered, ready, enter } = useEncounterWelcome(uid, visible, loading);
   const newUids = useMemo(() => new Set(welcome?.uids ?? []), [welcome]);
-  const stats = summarizeEncounters(visible, new Date());
+  const summary = summarizeToday(visible, now, newUids);
   const openProfile = (id: string) => router.push({ pathname: "/user/[id]", params: { id } });
 
   const roomEmpty = settings.encounterEnabled
     ? {
         icon: "footsteps-outline" as const,
         title: "まだ誰も来ていません",
-        message:
-          "アプリを開いたまま出かけると、近く（約30m以内）にいた人がこの部屋に遊びに来ます。記録はあなただけが見られます。",
+        message: "アプリを開いたまま出かけると、近く（約30m以内）ですれ違った人が遊びに来ます。まずは近くの人とふるふるしてみましょう。",
+        actionTitle: "ふるふるで友達を作る",
+        actionIcon: "phone-portrait-outline" as const,
+        onAction: () => router.push("/furufuru"),
       }
     : {
         icon: "pause-circle-outline" as const,
         title: "すれ違いはオフです",
-        message: "オンにすると、すれ違った人がこの部屋に遊びに来ます。",
+        message: "オンにすると、すれ違った人がこの部屋に遊びに来ます。記録はあなただけが見られます。",
+        actionTitle: "設定でオンにする",
+        actionIcon: "settings-outline" as const,
+        onAction: () => router.push("/settings"),
       };
 
   const roomArea =
     loading || !ready ? (
-      <View style={styles.roomSkeleton} />
+      <RoomSkeleton />
     ) : welcome && !entered ? (
       <EncounterWelcomeCard welcome={welcome} onEnter={enter} />
     ) : (
       <Animated.View entering={enterFade()} exiting={exitFade} style={styles.roomSection}>
         <View style={styles.roomHeading}>
-          {visible.length > 0 ? (
-            <Text style={styles.roomTitle}>
-              これまでに <Text style={styles.roomCount}>{visible.length}</Text> 人とすれ違いました
+          <View style={styles.roomTitleRow}>
+            <Text style={styles.roomTitle} accessibilityRole="header">
+              あなたの部屋
             </Text>
-          ) : (
-            <Text style={styles.roomTitle}>あなたの部屋</Text>
-          )}
+            {visitors.length > 0 ? (
+              <View style={styles.roomPill}>
+                <View style={styles.roomPillDot} />
+                <Text style={styles.roomPillText}>{visitors.length}人が来ています</Text>
+              </View>
+            ) : null}
+          </View>
           <Text style={styles.roomNote}>
             {visible.length > ROOM_CAPACITY
-              ? `最近の${ROOM_CAPACITY}人が遊びに来ています。押すとプロフィールが見られます`
+              ? `最近すれ違った${ROOM_CAPACITY}人が遊びに来ています。押すと、ひとことが見られます`
               : visible.length > 0
-                ? "訪問者を押すと、プロフィールが見られます"
-                : "すれ違った人がここに遊びに来ます"}
+                ? "訪問者を押すと、ひとことやプロフィールが見られます"
+                : "すれ違った人が、アバターになってここに遊びに来ます"}
           </Text>
         </View>
         <EncounterRoom
@@ -164,6 +135,7 @@ export default function EncountersScreen() {
           newUids={newUids}
           active={isFocused}
           empty={roomEmpty}
+          now={now}
           onOpenProfile={openProfile}
         />
       </Animated.View>
@@ -183,7 +155,14 @@ export default function EncountersScreen() {
         ListHeaderComponent={
           <View style={styles.header}>
             <LargeTitle title="ホーム" subtitle="すれ違った人があなたの部屋に遊びに来ます" scrollY={scrollY} />
-            {!settings.encounterEnabled && <EncounterOffNotice onPress={() => router.push("/settings")} />}
+            {loading ? (
+              <SummarySkeleton />
+            ) : (
+              <HomeSummary name={profile.displayName} period={dayPeriod(now.getHours())} summary={summary} />
+            )}
+            {!settings.encounterEnabled && visible.length > 0 && (
+              <EncounterOffNotice onPress={() => router.push("/settings")} />
+            )}
             {error && (
               <Animated.View entering={enterDown()} style={styles.error}>
                 <Ionicons name="cloud-offline-outline" size={18} color={colors.danger} />
@@ -191,38 +170,24 @@ export default function EncountersScreen() {
               </Animated.View>
             )}
             {roomArea}
-            {loading ? (
-              <View style={styles.statSkeletons}>
-                {[0, 1, 2].map((i) => (
-                  <View key={i} style={styles.statSkeleton}>
-                    <Skeleton height={84} radius={radius.xl} />
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <StatRow
-                items={[
-                  { label: "今日すれ違った人", value: stats.today },
-                  { label: "すれ違った人数", value: stats.people },
-                  { label: "合計回数", value: stats.total },
-                ]}
-              />
-            )}
             {!loading && visible.length > 0 && (
               <Animated.View entering={enterFade(120)} style={styles.sectionRow}>
-                <View style={styles.sectionDot} />
-                <Text style={styles.sectionTitle}>最近すれ違った人</Text>
+                <Text style={styles.sectionTitle} accessibilityRole="header">
+                  最近すれ違った人
+                </Text>
+                <Text style={styles.sectionCount}>{visible.length}人</Text>
               </Animated.View>
             )}
           </View>
         }
         // 誰もいないときの案内は部屋の中に出す
-        ListEmptyComponent={loading ? <LoadingList /> : undefined}
+        ListEmptyComponent={loading ? <RowSkeletons /> : undefined}
         renderItem={({ item, index }) => (
           <EncounterPersonRow
             encounter={item}
             index={index}
             isFriend={friendIds.has(item.uid)}
+            isNew={newUids.has(item.uid)}
             onPress={() => openProfile(item.uid)}
           />
         )}
@@ -233,13 +198,13 @@ export default function EncountersScreen() {
   );
 }
 
-const NOTICE_ICON = 40;
+const NOTICE_ICON = 36;
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   wash: { position: "absolute", top: 0, left: 0, right: 0, height: 300 },
   content: { paddingHorizontal: spacing.lg },
-  header: { gap: spacing.md, marginBottom: spacing.md },
+  header: { gap: spacing.lg, marginBottom: spacing.md },
 
   notice: {
     flexDirection: "row",
@@ -247,18 +212,10 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     backgroundColor: colors.surface,
     borderRadius: radius.xl,
-    padding: spacing.lg,
+    padding: spacing.md,
     borderWidth: 1,
     borderColor: colors.accentSoft,
     ...elevation.sm,
-  },
-  noticeIconArea: { width: NOTICE_ICON, height: NOTICE_ICON, alignItems: "center", justifyContent: "center" },
-  noticeRipple: {
-    position: "absolute",
-    width: NOTICE_ICON,
-    height: NOTICE_ICON,
-    borderRadius: NOTICE_ICON / 2,
-    backgroundColor: colors.accent,
   },
   noticeIcon: {
     width: NOTICE_ICON,
@@ -292,21 +249,32 @@ const styles = StyleSheet.create({
   },
   errorText: { flex: 1, color: colors.danger, fontSize: fontSize.sm, fontWeight: "600", lineHeight: 19 },
 
-  statSkeletons: { flexDirection: "row", gap: spacing.sm },
-  statSkeleton: { flex: 1 },
-
-  sectionRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm },
-  sectionDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary },
-  sectionTitle: { fontSize: fontSize.sm, fontWeight: "800", color: colors.textSecondary, letterSpacing: 0.3 },
-
   roomSection: { gap: spacing.md },
-  roomHeading: { gap: 2, paddingHorizontal: spacing.xs },
-  roomTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.text },
-  roomCount: { fontSize: fontSize.xxl, fontWeight: "900", color: colors.primary, fontVariant: ["tabular-nums"] },
-  roomNote: { fontSize: fontSize.xs + 1, color: colors.textMuted, fontWeight: "600" },
-  roomSkeleton: { width: "100%", aspectRatio: 1, borderRadius: radius.xxl, backgroundColor: colors.skeleton },
+  roomHeading: { gap: spacing.xs, paddingHorizontal: spacing.xs },
+  roomTitleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
+  roomTitle: { fontSize: fontSize.xl, fontWeight: "800", color: colors.text, letterSpacing: -0.2 },
+  roomPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: colors.primarySoft,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: spacing.xs,
+  },
+  roomPillDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.primary },
+  roomPillText: { fontSize: fontSize.xs, fontWeight: "800", color: colors.primaryDeep, fontVariant: ["tabular-nums"] },
+  roomNote: { fontSize: fontSize.sm, color: colors.textSecondary, lineHeight: 19 },
 
-  skeletons: { gap: spacing.md },
-  skeletonCard: { ...elevation.sm },
+  sectionRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.xs,
+  },
+  sectionTitle: { fontSize: fontSize.lg, fontWeight: "800", color: colors.text },
+  sectionCount: { fontSize: fontSize.sm, fontWeight: "700", color: colors.textMuted, fontVariant: ["tabular-nums"] },
+
   separator: { height: spacing.md },
 });

@@ -296,7 +296,7 @@ service cloud.firestore {
       function validEvent(data) {
         return data.keys().hasOnly([
             'organizerId', 'organizerName', 'title', 'description', 'placeName', 'lat', 'lng', 'geohash',
-            'startAt', 'endAt', 'minPeople', 'tags', 'aiSuggested', 'createdAt'
+            'startAt', 'endAt', 'minPeople', 'tags', 'aiSuggested', 'createdAt', 'demo'
           ])
           && data.keys().hasAll([
             'organizerId', 'organizerName', 'title', 'description', 'placeName', 'lat', 'lng', 'geohash',
@@ -315,7 +315,28 @@ service cloud.firestore {
           && data.endAt <= data.startAt + duration.value(24, 'h')
           && data.minPeople is int && data.minPeople >= 2 && data.minPeople <= 50
           && data.tags is list && data.tags.size() <= 10
-          && data.aiSuggested is bool;
+          && data.aiSuggested is bool
+          && (!('demo' in data) || validDemo(data.demo));
+      }
+
+      // デモイベントの再生情報（任意）。デモ参加者は 6 人まで、経路は [lat, lng, …] の平らな配列で 400 要素（200 点）まで
+      function validDemo(demo) {
+        return demo is map
+          && demo.keys().hasOnly(['startedAt', 'bots'])
+          && demo.startedAt is timestamp
+          && demo.bots is list && demo.bots.size() <= 6
+          && demoBotOk(demo.bots, 0) && demoBotOk(demo.bots, 1) && demoBotOk(demo.bots, 2)
+          && demoBotOk(demo.bots, 3) && demoBotOk(demo.bots, 4) && demoBotOk(demo.bots, 5);
+      }
+
+      // i 番目のデモ参加者（いなければ OK）
+      function demoBotOk(bots, i) {
+        return bots.size() <= i
+          || (bots[i] is map
+            && bots[i].keys().hasOnly(['name', 'path', 'speed'])
+            && isText(bots[i].name, 1, 20)
+            && bots[i].path is list && bots[i].path.size() <= 400
+            && bots[i].speed is number && bots[i].speed >= 0.3 && bots[i].speed <= 6);
       }
 
       function eventData() {
@@ -326,7 +347,7 @@ service cloud.firestore {
         return eventData().organizerId == request.auth.uid;
       }
 
-      // 開始 30 分前から終了までを「開催中」とみなす（集合の様子を主催者が見られるように）
+      // 開始 30 分前から終了までを「開催中」とみなす（集合の様子を参加者どうしで見られるように）
       function isLive() {
         let e = eventData();
         return request.time >= e.startAt - duration.value(30, 'm') && request.time <= e.endAt;
@@ -344,10 +365,14 @@ service cloud.firestore {
         allow delete: if isSelf(uid) || (signedIn() && isOrganizer());
       }
 
-      // 開催中の参加者の位置。本人と主催者だけが読める
+      function isParticipant() {
+        return exists(/databases/$(database)/documents/events/$(eventId)/participants/$(request.auth.uid));
+      }
+
+      // 開催中の参加者の位置。本人・主催者・そのイベントの参加者だけが読める（集合の様子を参加者どうしで見られるように）
       match /liveLocations/{uid} {
-        allow get: if isSelf(uid) || (signedIn() && isOrganizer());
-        allow list: if signedIn() && isOrganizer();
+        allow get: if isSelf(uid) || (signedIn() && (isOrganizer() || isParticipant()));
+        allow list: if signedIn() && (isOrganizer() || isParticipant());
         allow create, update: if isSelf(uid)
           && exists(/databases/$(database)/documents/events/$(eventId)/participants/$(uid))
           && isLive()

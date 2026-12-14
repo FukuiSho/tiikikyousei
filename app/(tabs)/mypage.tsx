@@ -197,6 +197,27 @@ export default function MyPageScreen() {
           ]}
         />
 
+        <Animated.View entering={enterUp(1)}>
+          <PressableScale
+            onPress={() => router.push("/demo")}
+            haptic="select"
+            style={styles.demoCard}
+            accessibilityRole="button"
+            accessibilityLabel="デモを体験する"
+          >
+            <LinearGradient colors={gradients.aurora} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.demoIcon}>
+              <Ionicons name="play" size={18} color={colors.white} />
+            </LinearGradient>
+            <View style={styles.demoBody}>
+              <Text style={styles.demoTitle}>デモを体験する</Text>
+              <Text style={styles.demoText} numberOfLines={2}>
+                ふるふるの後や、イベント当日のナビと到着予想を試せます
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </PressableScale>
+        </Animated.View>
+
         <SegmentTabs segments={tabs} value={tab} onChange={setTab} />
 
         <Animated.View key={tab} entering={enterFade()} style={styles.tabBody}>
@@ -342,6 +363,19 @@ const styles = StyleSheet.create({
   heroActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: spacing.sm },
   tabBody: { gap: spacing.lg },
   sheetBody: { paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+  demoCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surface,
+    ...elevation.sm,
+  },
+  demoIcon: { width: 40, height: 40, borderRadius: radius.md, alignItems: "center", justifyContent: "center" },
+  demoBody: { flex: 1, gap: 2 },
+  demoTitle: { fontSize: fontSize.md, fontWeight: "900", color: colors.text },
+  demoText: { fontSize: fontSize.xs, fontWeight: "600", color: colors.textSecondary, lineHeight: 16 },
 
   closedCard: {
     gap: spacing.md,

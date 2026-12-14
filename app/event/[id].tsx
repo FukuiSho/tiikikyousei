@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, Switch, Text, View } from "react-native";
+import React, { useCallback, useRef, useState } from "react";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import MapView from "react-native-maps";
 import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,41 +11,51 @@ import { Avatar } from "@/src/components/Avatar";
 import { Button } from "@/src/components/Button";
 import { EmptyState } from "@/src/components/EmptyState";
 import { confirm } from "@/src/components/actionSheet";
-import { EventPin, LabeledPin } from "@/src/components/map/MapPins";
+import { ArrivalToast } from "@/src/components/event/ArrivalToast";
+import { EventLiveSection } from "@/src/components/event/EventLiveSection";
+import { InviteSheet } from "@/src/components/event/InviteSheet";
+import { EventPin } from "@/src/components/map/MapPins";
 import { MAP_STYLE, regionAround } from "@/src/components/map/mapStyle";
 import { TagList } from "@/src/components/map/TagList";
 import { PressableScale } from "@/src/components/ui/PressableScale";
 import { Skeleton } from "@/src/components/ui/Skeleton";
-import { useCurrentLocation } from "@/src/contexts/LocationContext";
 import { useReadySession } from "@/src/contexts/SessionContext";
 import { useAsyncAction } from "@/src/hooks/useAsyncAction";
-import { useEventDetail, useLiveLocations, useShareLiveLocation } from "@/src/hooks/useEventDetail";
+import { useEventDetail } from "@/src/hooks/useEventDetail";
 import { useClock } from "@/src/hooks/useMapFeeds";
 import { useUserProfile } from "@/src/hooks/useUserProfile";
-import { LIVE_LOCATION_INTERVAL_MS } from "@/src/lib/constants";
 import { describeEventTiming, eventStatus, formatEventSchedule } from "@/src/lib/eventStatus";
-import { distanceMeters, formatDistance } from "@/src/lib/geo";
-import { formatRelativeTime } from "@/src/lib/time";
-import { clearLiveLocation, deleteEvent, joinEvent, leaveEvent } from "@/src/services/events";
-import { enterDown, enterFade, enterUp, haptic } from "@/src/motion";
+import { deleteEvent, joinEvent, leaveEvent } from "@/src/services/events";
+import { enterFade, enterUp, haptic } from "@/src/motion";
 import { colors, fontSize, gradients, radius, spacing } from "@/src/theme";
 
-/** ルールと同じく、開始 30 分前から位置を共有できる（集合の様子を主催者が見られるように） */
+/** ルールと同じく、開始 30 分前から位置を共有できる（集合の様子を参加者どうしで見られるように） */
 const SHARE_BEFORE_START_MS = 30 * 60 * 1000;
+/** 「〇〇さんが到着しました」を出しておく時間 */
+const NOTICE_MS = 3500;
 
 export default function EventDetailScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const eventId = typeof params.id === "string" ? params.id : "";
   const { uid, profile } = useReadySession();
-  const { location } = useCurrentLocation();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const now = useClock(15_000);
   const { event, participants, error } = useEventDetail(eventId);
   const organizer = useUserProfile(event?.organizerId);
   const { busy, run } = useAsyncAction();
-  const [sharing, setSharing] = useState(true);
   const [mapTouching, setMapTouching] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [notice, setNotice] = useState<{ id: number; text: string } | null>(null);
+  const noticeId = useRef(0);
+
+  // 到着の通知は少しだけ出して消す（次の通知が来たらそちらに置き換える）
+  const showNotice = useCallback((text: string) => {
+    noticeId.current += 1;
+    const id = noticeId.current;
+    setNotice({ id, text });
+    setTimeout(() => setNotice((current) => (current?.id === id ? null : current)), NOTICE_MS);
+  }, []);
 
   const status = event ? eventStatus(event, now) : null;
   const isOrganizer = !!event && event.organizerId === uid;
@@ -54,24 +64,8 @@ export default function EventDetailScreen() {
     !!event &&
     now.getTime() >= event.startAt.getTime() - SHARE_BEFORE_START_MS &&
     now.getTime() <= event.endAt.getTime();
-  const shareActive = sharingWindow && isParticipant && !isOrganizer && sharing;
-
-  useShareLiveLocation(eventId, uid, location, shareActive);
-  const lives = useLiveLocations(eventId, sharingWindow && isOrganizer);
-
-  const names = useMemo(() => new Map(participants.map((p) => [p.uid, p.name])), [participants]);
-  const liveRows = useMemo(
-    () =>
-      lives
-        .filter((l) => l.uid !== uid)
-        .map((l) => ({
-          ...l,
-          name: names.get(l.uid) ?? "参加者",
-          meters: location ? distanceMeters(location, l) : null,
-        }))
-        .sort((a, b) => (a.meters ?? Infinity) - (b.meters ?? Infinity)),
-    [lives, names, location, uid]
-  );
+  // 開催中（開始 30 分前〜終了）は、参加者と主催者にみんなの現在地とナビを出す
+  const showLive = sharingWindow && (isParticipant || isOrganizer);
 
   if (event === undefined) {
     return (
@@ -103,7 +97,6 @@ export default function EventDetailScreen() {
   const count = participants.length;
   const remaining = Math.max(0, event.minPeople - count);
   const progress = Math.min(1, count / Math.max(1, event.minPeople));
-  const showLiveMap = isOrganizer && sharingWindow;
 
   const join = async () => {
     const ok = await run(() => joinEvent(event.id, uid, profile.displayName), "応募できませんでした");
@@ -122,12 +115,6 @@ export default function EventDetailScreen() {
       haptic.success();
       router.back();
     }
-  };
-
-  const toggleSharing = (on: boolean) => {
-    haptic.select();
-    setSharing(on);
-    if (!on) clearLiveLocation(event.id, uid);
   };
 
   const openUser = (id: string) => router.push({ pathname: "/user/[id]", params: { id } });
@@ -165,6 +152,19 @@ export default function EventDetailScreen() {
           <Text style={styles.title}>{event.title}</Text>
         </Animated.View>
 
+        {showLive && (
+          <EventLiveSection
+            event={event}
+            participants={participants}
+            uid={uid}
+            myName={profile.displayName}
+            isParticipant={isParticipant}
+            isOrganizer={isOrganizer}
+            onMapTouch={setMapTouching}
+            onArrivalNotice={showNotice}
+          />
+        )}
+
         <Animated.View entering={enterUp(1)} style={styles.card}>
           <InfoRow icon="calendar" label="日程">
             <Text style={styles.infoValue}>{formatEventSchedule(event.startAt, event.endAt)}</Text>
@@ -175,38 +175,27 @@ export default function EventDetailScreen() {
           <InfoRow icon="location" label="場所">
             <Text style={styles.infoValue}>{event.placeName}</Text>
           </InfoRow>
-          <View
-            style={[styles.mapBox, showLiveMap && styles.mapBoxLarge]}
-            onTouchStart={showLiveMap ? () => setMapTouching(true) : undefined}
-            onTouchEnd={showLiveMap ? () => setMapTouching(false) : undefined}
-            onTouchCancel={showLiveMap ? () => setMapTouching(false) : undefined}
-          >
-            <MapView
-              style={StyleSheet.absoluteFill}
-              initialRegion={regionAround(event, showLiveMap ? 0.012 : 0.006)}
-              customMapStyle={MAP_STYLE}
-              showsUserLocation={showLiveMap}
-              showsMyLocationButton={false}
-              showsCompass={false}
-              toolbarEnabled={false}
-              pitchEnabled={false}
-              rotateEnabled={false}
-              scrollEnabled={showLiveMap}
-              zoomEnabled={showLiveMap}
-              showsPointsOfInterests={false}
-            >
-              <EventPin coordinate={event} title={event.placeName || event.title} live={live} />
-              {showLiveMap &&
-                liveRows.map((l) => (
-                  <LabeledPin
-                    key={l.uid}
-                    coordinate={l}
-                    label={l.meters !== null ? `${l.name} · ${formatDistance(l.meters)}` : l.name}
-                    color={colors.primary}
-                  />
-                ))}
-            </MapView>
-          </View>
+          {/* 開催中は上の大きな地図に出すので、ここでは出さない */}
+          {!showLive && (
+            <View style={styles.mapBox}>
+              <MapView
+                style={StyleSheet.absoluteFill}
+                initialRegion={regionAround(event, 0.006)}
+                customMapStyle={MAP_STYLE}
+                showsUserLocation={false}
+                showsMyLocationButton={false}
+                showsCompass={false}
+                toolbarEnabled={false}
+                pitchEnabled={false}
+                rotateEnabled={false}
+                scrollEnabled={false}
+                zoomEnabled={false}
+                showsPointsOfInterests={false}
+              >
+                <EventPin coordinate={event} title={event.placeName || event.title} live={live} />
+              </MapView>
+            </View>
+          )}
           <PressableScale
             onPress={() => openUser(event.organizerId)}
             haptic="select"
@@ -225,67 +214,6 @@ export default function EventDetailScreen() {
             <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
           </PressableScale>
         </Animated.View>
-
-        {/* 開催中: 参加者は主催者への位置共有を切り替える */}
-        {sharingWindow && isParticipant && !isOrganizer && (
-          <Animated.View entering={enterDown()} style={[styles.card, styles.shareCard]}>
-            <View style={styles.shareHead}>
-              <Ionicons name="navigate-circle" size={22} color={colors.accent} />
-              <Text style={styles.shareTitle}>開催中は主催者にだけ現在地が共有されます</Text>
-            </View>
-            <View style={styles.shareRow}>
-              <View style={styles.flex}>
-                <Text style={styles.shareLabel}>現在地を主催者に共有</Text>
-                <Text style={styles.small}>
-                  {!sharing
-                    ? "共有していません"
-                    : location
-                      ? `共有中（${Math.round(LIVE_LOCATION_INTERVAL_MS / 1000)}秒ごと・この画面を開いている間）`
-                      : "現在地を取得しています…"}
-                </Text>
-              </View>
-              <Switch
-                value={sharing}
-                onValueChange={toggleSharing}
-                trackColor={{ false: colors.border, true: colors.primary }}
-                thumbColor={colors.white}
-                accessibilityLabel="現在地を主催者に共有"
-              />
-            </View>
-          </Animated.View>
-        )}
-
-        {/* 開催中: 主催者は参加者の位置と距離を見る */}
-        {showLiveMap && (
-          <Animated.View entering={enterDown()} style={styles.card}>
-            <Text style={styles.sectionTitle}>参加者の現在地</Text>
-            {participants.filter((p) => p.uid !== uid).length === 0 ? (
-              <Text style={styles.muted}>まだ参加者がいません</Text>
-            ) : (
-              participants
-                .filter((p) => p.uid !== uid)
-                .map((p) => {
-                  const row = liveRows.find((l) => l.uid === p.uid);
-                  return (
-                    <View key={p.uid} style={styles.liveRow}>
-                      <Avatar uri={null} name={p.name} size={32} />
-                      <Text style={[styles.flex, styles.personName]} numberOfLines={1}>
-                        {p.name}
-                      </Text>
-                      {row ? (
-                        <View style={styles.liveMeta}>
-                          <Text style={styles.distance}>{row.meters !== null ? formatDistance(row.meters) : "—"}</Text>
-                          <Text style={styles.small}>{formatRelativeTime(row.updatedAt, now)}</Text>
-                        </View>
-                      ) : (
-                        <Text style={styles.muted}>共有されていません</Text>
-                      )}
-                    </View>
-                  );
-                })
-            )}
-          </Animated.View>
-        )}
 
         {event.description ? (
           <Animated.View entering={enterUp(2)} style={styles.card}>
@@ -339,18 +267,37 @@ export default function EventDetailScreen() {
         </Animated.View>
 
         {!ended && (
-          <Animated.View entering={enterUp(5)}>
+          <Animated.View entering={enterUp(5)} style={styles.actions}>
             {isOrganizer ? (
               <Button title="イベントを取りやめる" icon="close-circle" variant="danger" onPress={cancelEvent} loading={busy} />
             ) : isParticipant ? (
               <Button title="応募を取り消す" icon="exit-outline" variant="secondary" onPress={leave} loading={busy} />
             ) : (
-              <Button title="応募する！" icon="hand-right" onPress={join} loading={busy} />
+              <>
+                <View style={styles.joinNote}>
+                  <Ionicons name="navigate-circle-outline" size={18} color={colors.primaryDeep} />
+                  <Text style={styles.joinNoteText}>
+                    参加すると、開始30分前〜終了まで参加者どうしで現在地が共有されます
+                  </Text>
+                </View>
+                <Button title="応募する！" icon="hand-right" onPress={join} loading={busy} />
+              </>
             )}
+            <Button
+              title="招待する"
+              icon="qr-code-outline"
+              variant="secondary"
+              onPress={() => {
+                haptic.select();
+                setInviteOpen(true);
+              }}
+            />
           </Animated.View>
         )}
         {ended && <Text style={[styles.muted, styles.endedText]}>このイベントは終了しました</Text>}
       </ScrollView>
+      <ArrivalToast notice={notice} />
+      <InviteSheet event={event} visible={inviteOpen} onClose={() => setInviteOpen(false)} />
     </View>
   );
 }
@@ -435,21 +382,12 @@ const styles = StyleSheet.create({
   timingText: { fontSize: fontSize.xs, fontWeight: "800", color: colors.textSecondary },
   timingTextLive: { color: colors.white },
   mapBox: { height: 170, borderRadius: radius.lg, overflow: "hidden", backgroundColor: colors.surfaceMuted },
-  mapBoxLarge: { height: 280 },
   organizer: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   organizerName: { fontSize: fontSize.md, fontWeight: "800", color: colors.text },
   small: { fontSize: fontSize.xs, color: colors.textSecondary, fontWeight: "600" },
   muted: { fontSize: fontSize.sm, color: colors.textMuted },
-  shareCard: { borderColor: colors.accent, borderWidth: 1.5, backgroundColor: colors.accentSoft },
-  shareHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  shareTitle: { flex: 1, fontSize: fontSize.md, fontWeight: "800", color: colors.text, lineHeight: 21 },
-  shareRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  shareLabel: { fontSize: fontSize.sm + 1, fontWeight: "800", color: colors.text },
   sectionTitle: { fontSize: fontSize.md, fontWeight: "900", color: colors.text },
   description: { fontSize: fontSize.md, color: colors.text, lineHeight: 23 },
-  liveRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  liveMeta: { alignItems: "flex-end" },
-  distance: { fontSize: fontSize.md, fontWeight: "900", color: colors.primaryDeep, fontVariant: ["tabular-nums"] },
   progressHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
   progressCount: { fontSize: fontSize.lg, fontWeight: "900", color: colors.text, fontVariant: ["tabular-nums"] },
   progressTrack: { height: 10, borderRadius: 5, backgroundColor: colors.surfaceMuted, overflow: "hidden" },
@@ -471,4 +409,14 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   endedText: { textAlign: "center" },
+  actions: { gap: spacing.md },
+  joinNote: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.primarySoft,
+  },
+  joinNoteText: { flex: 1, fontSize: fontSize.sm, fontWeight: "700", color: colors.primaryDeep, lineHeight: 19 },
 });

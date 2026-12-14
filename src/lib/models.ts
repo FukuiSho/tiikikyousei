@@ -109,9 +109,27 @@ export type CommunityEvent = {
   tags: string[];
   aiSuggested: boolean;
   createdAt: Date | null;
+  /** デモイベントだけにある。デモ参加者が目的地へ向かう様子を再生する */
+  demo: EventDemo | null;
 };
 
-export type EventInput = Omit<CommunityEvent, "id" | "organizerId" | "organizerName" | "createdAt">;
+/** デモ参加者。path は [lat, lng, lat, lng, …] の平らな配列（Firestore は配列の中に配列を入れられないため） */
+export type DemoBot = {
+  name: string;
+  path: number[];
+  /** 歩く速さ（m/秒） */
+  speed: number;
+};
+
+/** デモイベントの再生情報（events/{eventId} の demo） */
+export type EventDemo = {
+  /** 再生を始めた時刻。デモ参加者の位置はここからの経過時間だけで決まる */
+  startedAt: Date | null;
+  bots: DemoBot[];
+};
+
+/** 作成・編集の入力（デモの再生情報は別に扱う） */
+export type EventInput = Omit<CommunityEvent, "id" | "organizerId" | "organizerName" | "createdAt" | "demo">;
 
 /** イベントの参加者（events/{eventId}/participants/{uid}） */
 export type Participant = {
@@ -120,7 +138,7 @@ export type Participant = {
   joinedAt: Date | null;
 };
 
-/** 開催中の参加者の位置（events/{eventId}/liveLocations/{uid}）。主催者だけが読める */
+/** 開催中の参加者の位置（events/{eventId}/liveLocations/{uid}）。主催者と参加者が読める */
 export type LiveLocation = {
   uid: string;
   latitude: number;

@@ -13,14 +13,26 @@ import {
   startAt,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from "firebase/firestore";
 
 import { EVENT_RADIUS_M } from "../lib/constants";
+import {
+  DEMO_BOT_COUNT,
+  DEMO_BOT_SPEED_MPS,
+  DEMO_TAG,
+  demoStartPoints,
+  pickDemoNames,
+  scatterAround,
+  seededRandom,
+} from "../lib/demoBots";
 import { db } from "../lib/firebase";
 import { encodeGeohash, filterWithinRadius, geohashRanges, LatLng } from "../lib/geo";
 import { toEvent, toLiveLocation, toParticipant } from "../lib/mappers";
 import type { CommunityEvent, EventInput, LiveLocation, Participant } from "../lib/models";
+import { pathToFlat } from "../lib/route";
+import { fetchWalkingRoute } from "./routing";
 
 const eventsCol = () => collection(db, "events");
 const eventRef = (eventId: string) => doc(db, "events", eventId);
@@ -139,14 +151,14 @@ export const leaveEvent = async (eventId: string, uid: string) => {
   await deleteDoc(participantRef(eventId, uid));
 };
 
-/** 開催中に、参加者が主催者へ自分の位置を知らせる（ルールで開催中だけ書ける） */
+/** 開催中に、参加者がほかの参加者へ自分の位置を知らせる（ルールで開催中だけ書ける） */
 export const updateLiveLocation = (eventId: string, uid: string, location: LatLng) =>
   setDoc(liveRef(eventId, uid), { lat: location.latitude, lng: location.longitude, updatedAt: serverTimestamp() });
 
 export const clearLiveLocation = (eventId: string, uid: string) =>
   deleteDoc(liveRef(eventId, uid)).catch(() => undefined);
 
-/** 主催者が参加者の位置を見る（主催者以外はルールで拒否される） */
+/** 開催中の参加者の位置（主催者と参加者だけが読める。それ以外はルールで拒否される） */
 export const subscribeLiveLocations = (
   eventId: string,
   onChange: (locations: LiveLocation[]) => void,
@@ -160,5 +172,90 @@ export const subscribeLiveLocations = (
           .map((d) => toLiveLocation(d.id, d.data({ serverTimestamps: "estimate" })))
           .filter((l): l is LiveLocation => l !== null)
       ),
+    onError
+  );
+
+/** デモイベントの長さ */
+const DEMO_DURATION_MS = 2 * 60 * 60 * 1000;
+/** デモ一覧のために読む、終了前のイベントの最大数（デモ以外も含む） */
+const DEMO_LIST_LIMIT = 50;
+
+/**
+ * デモイベントを作る。現在地から 400〜700m 離れた点を目的地にし、
+ * そのまわりから目的地へ歩いて向かうデモ参加者（DEMO_BOT_COUNT 人）の経路を調べて一緒に保存する。
+ * 作ったイベントの ID を返す。
+ */
+export const createDemoEvent = async (organizerId: string, organizerName: string, center: LatLng) => {
+  const seed = (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  const [destination] = scatterAround(center, 1, seed, 400, 700);
+  const starts = demoStartPoints(destination, DEMO_BOT_COUNT, seed + 1);
+  const names = pickDemoNames(DEMO_BOT_COUNT, seed + 2);
+  const random = seededRandom(seed + 3);
+  const routes = await Promise.all(starts.map((start) => fetchWalkingRoute(start, destination)));
+  // 目的地が建物や川の中に落ちることがあるので、道に沿った経路が取れたらその終点（道の上）を集合場所にする
+  const snapped = routes.find((r) => r.source === "osrm");
+  const place = snapped ? snapped.path[snapped.path.length - 1] : destination;
+  // 全員が同時に着かないよう、速さを ±10% ずらす
+  const bots = routes.map((route, i) => ({
+    name: names[i],
+    path: pathToFlat(route.path),
+    speed: Math.round(DEMO_BOT_SPEED_MPS * (0.9 + random() * 0.2) * 100) / 100,
+  }));
+
+  const now = new Date();
+  const ref = doc(eventsCol());
+  const batch = writeBatch(db);
+  batch.set(ref, {
+    ...toFields({
+      title: "【デモ】みんなで集合してみよう",
+      description:
+        "デモ用のイベントです。参加すると、参加者の現在地と到着予想、目的地までのナビを体験できます。" +
+        "「（デモ）」の付いた参加者は自動で目的地へ向かいます（3倍速）。",
+      placeName: "デモの集合場所",
+      latitude: place.latitude,
+      longitude: place.longitude,
+      startAt: now,
+      endAt: new Date(now.getTime() + DEMO_DURATION_MS),
+      minPeople: 2,
+      tags: [DEMO_TAG],
+      aiSuggested: false,
+    }),
+    organizerId,
+    organizerName,
+    createdAt: serverTimestamp(),
+    demo: { startedAt: serverTimestamp(), bots },
+  });
+  batch.set(participantRef(ref.id, organizerId), { name: organizerName, joinedAt: serverTimestamp() });
+  await batch.commit();
+  return ref.id;
+};
+
+/** デモを最初から再生する（デモ参加者が出発点に戻る）。主催者だけ */
+export const resetDemo = (eventId: string) => updateDoc(eventRef(eventId), { "demo.startedAt": serverTimestamp() });
+
+/**
+ * 開催中・開催予定のデモイベント（場所を問わず）。開始が新しい順。
+ * 複合インデックスを作らずに済むよう、タグだけで問い合わせて終了済みは端末側で除く。
+ */
+export const subscribeActiveDemoEvents = (
+  onChange: (events: CommunityEvent[]) => void,
+  onError?: (error: Error) => void
+) =>
+  onSnapshot(
+    // タグで絞ると終わったデモがたまって開催中のものが押し出されるため、終了前のイベントだけを取り、デモかどうかは端末で絞る
+    // （終了時刻の範囲指定だけなので複合インデックスは要らない）
+    query(eventsCol(), where("endAt", ">", Timestamp.now()), orderBy("endAt"), limit(DEMO_LIST_LIMIT)),
+    (snap) => {
+      const now = Date.now();
+      onChange(
+        snap.docs
+          .map((d) => toEvent(d.id, d.data({ serverTimestamps: "estimate" })))
+          .filter(
+            (e): e is CommunityEvent =>
+              e !== null && e.endAt.getTime() >= now && (e.demo !== undefined || e.tags.includes(DEMO_TAG))
+          )
+          .sort((a, b) => b.startAt.getTime() - a.startAt.getTime())
+      );
+    },
     onError
   );

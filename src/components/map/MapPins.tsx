@@ -6,7 +6,8 @@ import { Marker } from "react-native-maps";
 import { useMarkerTracking } from "../../hooks/useMarkerTracking";
 import type { LatLng } from "../../lib/geo";
 import { colors, fontSize, radius, spacing } from "../../theme";
-import { DIMMED_OPACITY, PIN_COLORS } from "./mapStyle";
+import { AnchoredMarker, MarkerTail } from "./AnchoredMarker";
+import { DIMMED_OPACITY, MARKER_OUTLINE, MARKER_OUTLINE_WIDTH, PIN_COLORS } from "./mapStyle";
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -24,6 +25,7 @@ type BaseProps = {
  * 独自ビューのマーカーは描画し続けると重く、Android ではちらつくため、見た目が変わったときだけ描き直す（useMarkerTracking）。
  * 薄くする・手前に出すはマーカー自体の opacity / zIndex で行い、描き直しを起こさない。
  * マーカーの中では Reanimated の動きやグラデーションを使わない（描画が間に合わず欠けることがある）。
+ * しっぽのあるピンは AnchoredMarker で、しっぽの先を座標に合わせる（iOS では anchor が効かないため）。
  */
 const layerProps = (dimmed?: boolean, highlighted?: boolean) => ({
   opacity: dimmed ? DIMMED_OPACITY : 1,
@@ -63,12 +65,10 @@ export const LabeledPin = memo(function LabeledPin({
   color,
   icon = "person",
 }: LabeledProps) {
-  const tracks = useMarkerTracking(`${label}|${color}|${icon}`);
   return (
-    <Marker
+    <AnchoredMarker
       coordinate={coordinate}
-      anchor={{ x: 0.5, y: 1 }}
-      tracksViewChanges={tracks}
+      signature={`${label}|${color}|${icon}`}
       onPress={onPress}
       accessibilityLabel={label}
       {...layerProps(dimmed, highlighted)}
@@ -84,7 +84,7 @@ export const LabeledPin = memo(function LabeledPin({
         </View>
         <View style={[styles.tail, { borderTopColor: color }]} />
       </View>
-    </Marker>
+    </AnchoredMarker>
   );
 });
 
@@ -102,13 +102,11 @@ export const EventPin = memo(function EventPin({
   title,
   live,
 }: BaseProps & { title: string; live: boolean }) {
-  const tracks = useMarkerTracking(`${title}|${live}`);
   const color = live ? PIN_COLORS.liveEvent : PIN_COLORS.event;
   return (
-    <Marker
+    <AnchoredMarker
       coordinate={coordinate}
-      anchor={{ x: 0.5, y: 1 }}
-      tracksViewChanges={tracks}
+      signature={`${title}|${live}`}
       onPress={onPress}
       accessibilityLabel={`${live ? "開催中のイベント" : "イベント"}: ${title}`}
       {...layerProps(dimmed, highlighted || live)}
@@ -125,46 +123,105 @@ export const EventPin = memo(function EventPin({
         </View>
         <View style={[styles.tail, { borderTopColor: color }]} />
       </View>
-    </Marker>
+    </AnchoredMarker>
   );
 });
 
-/** 思い出の写真（小さなサムネイル） */
-export const MemoryPin = memo(function MemoryPin({
+/** 写真ピンの寸法（重なり整理で、画面上の大きさを見積もるのにも使う） */
+const PHOTO = { full: 64, compact: 30 } as const;
+const PHOTO_PAD = { full: 3, compact: 2 } as const;
+const PHOTO_TAIL = { full: { halfWidth: 8, height: 9 }, compact: { halfWidth: 5, height: 6 } } as const;
+const CAPTION_GAP = 3;
+const CAPTION_LINE = 14;
+
+/** 写真ピンの画面上の大きさ（ポイント）。しっぽまで含む */
+export const photoPinSize = (hasCaption: boolean, compact = false): { width: number; height: number } => {
+  const size = compact ? "compact" : "full";
+  const card = PHOTO[size] + PHOTO_PAD[size] * 2 + MARKER_OUTLINE_WIDTH * 2;
+  const caption = hasCaption && !compact ? CAPTION_GAP + CAPTION_LINE : 0;
+  return { width: card, height: card + caption + PHOTO_TAIL[size].height - MARKER_OUTLINE_WIDTH };
+};
+
+type PhotoPinProps = BaseProps & {
+  photoURL: string;
+  /** 写真の下に小さく添える 1 行（投稿者名など）。小さい表示では出さない */
+  caption?: string;
+  /** 種類の印。思い出は小さなハート */
+  badge?: "memory";
+  /** 自分の投稿は緑の枠 */
+  mine?: boolean;
+  /** 重なっているときの小さな写真の点 */
+  compact?: boolean;
+  accessibilityLabel: string;
+};
+
+/**
+ * 写真のピン（思い出・写真付きの投稿で共通）。白い枠に写真、下にしっぽ。
+ * 種類の違い（思い出のハート、投稿の投稿者名）だけを出し分ける。
+ */
+export const PhotoPin = memo(function PhotoPin({
   coordinate,
   dimmed,
   highlighted,
   onPress,
   photoURL,
-}: BaseProps & { photoURL: string }) {
-  // 写真が読み込まれるまでは描き直しを続ける（止めると空の枠のまま残ることがある）
-  const [loaded, setLoaded] = useState(false);
-  const tracks = useMarkerTracking(`${photoURL}|${loaded}`);
+  caption,
+  badge,
+  mine = false,
+  compact = false,
+  accessibilityLabel,
+}: PhotoPinProps) {
+  // 写真が読み込まれたら描き直す（止めたままだと空の枠のまま残ることがある）。
+  // 大きさが変わると Image を作り直すので、どの大きさで読み込んだかまで覚える
+  const loadKey = `${photoURL}|${compact ? "s" : "l"}`;
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const loaded = loadedFor === loadKey;
+  const size = compact ? "compact" : "full";
+  const showCaption = !compact && !!caption;
+
   return (
-    <Marker
+    <AnchoredMarker
       coordinate={coordinate}
-      anchor={{ x: 0.5, y: 1 }}
-      tracksViewChanges={tracks}
+      signature={`photo|${loadKey}|${loaded}|${showCaption ? caption : ""}|${badge ?? ""}|${mine}`}
       onPress={onPress}
-      accessibilityLabel="思い出の写真"
-      {...layerProps(dimmed, highlighted)}
+      accessibilityLabel={accessibilityLabel}
+      opacity={dimmed ? DIMMED_OPACITY : 1}
+      zIndex={highlighted ? 20 : dimmed ? 0 : compact ? 4 : mine ? 8 : 7}
     >
-      <View style={styles.column}>
-        <View style={styles.photoFrame}>
-          <Image
-            source={{ uri: photoURL }}
-            style={styles.photo}
-            onLoad={() => setLoaded(true)}
-            onError={() => setLoaded(true)}
-          />
-        </View>
-        <View style={[styles.tail, { borderTopColor: colors.surface }]} />
+      <View style={[styles.photoCard, compact && styles.photoCardCompact, mine && styles.photoCardMine]}>
+        <Image
+          source={{ uri: photoURL }}
+          style={[styles.photo, compact && styles.photoCompact]}
+          onLoad={() => setLoadedFor(loadKey)}
+          onError={() => setLoadedFor(loadKey)}
+        />
+        {showCaption && (
+          <Text style={[styles.caption, mine && styles.captionMine]} numberOfLines={1}>
+            {caption}
+          </Text>
+        )}
+        {badge === "memory" && !compact && (
+          <View style={styles.memoryBadge}>
+            <Ionicons name="heart" size={10} color={colors.white} />
+          </View>
+        )}
       </View>
-    </Marker>
+      <MarkerTail
+        fill={mine ? colors.primary : colors.surface}
+        outline={mine ? MARKER_OUTLINE.mine : MARKER_OUTLINE.other}
+        outlineWidth={MARKER_OUTLINE_WIDTH}
+        {...PHOTO_TAIL[size]}
+      />
+    </AnchoredMarker>
   );
 });
 
-/** 投稿の小さな点（検索画面用。吹き出しより場所を取らない） */
+/** 思い出の写真 */
+export const MemoryPin = memo(function MemoryPin(props: BaseProps & { photoURL: string; compact?: boolean }) {
+  return <PhotoPin {...props} badge="memory" accessibilityLabel="思い出の写真" />;
+});
+
+/** 投稿の小さな点（検索画面と、地図で吹き出しが重なったとき。吹き出しより場所を取らない） */
 export const PostDotPin = memo(function PostDotPin({ coordinate, dimmed, highlighted, onPress, text }: BaseProps & { text: string }) {
   const tracks = useMarkerTracking(highlighted ? "post-on" : "post");
   return (
@@ -208,7 +265,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  column: { alignItems: "center", paddingHorizontal: 3, paddingBottom: 2 },
+  // 下に余白を置かない（しっぽの先をビューの下端ちょうどにする）。左右の余白は対称に
+  column: { alignItems: "center", paddingHorizontal: 3 },
   label: {
     flexDirection: "row",
     alignItems: "center",
@@ -252,12 +310,44 @@ const styles = StyleSheet.create({
     borderRightColor: "transparent",
     marginTop: -1,
   },
-  photoFrame: {
-    width: 46,
-    height: 46,
+  photoCard: {
+    alignItems: "center",
+    padding: PHOTO_PAD.full,
     borderRadius: radius.md,
     backgroundColor: colors.surface,
-    padding: 2,
+    borderWidth: MARKER_OUTLINE_WIDTH,
+    borderColor: MARKER_OUTLINE.other,
   },
-  photo: { flex: 1, borderRadius: radius.md - 2, backgroundColor: colors.skeleton },
+  photoCardCompact: { padding: PHOTO_PAD.compact, borderRadius: radius.sm },
+  photoCardMine: { backgroundColor: colors.primary, borderColor: MARKER_OUTLINE.mine },
+  photo: {
+    width: PHOTO.full,
+    height: PHOTO.full,
+    borderRadius: radius.md - PHOTO_PAD.full,
+    backgroundColor: colors.skeleton,
+  },
+  photoCompact: { width: PHOTO.compact, height: PHOTO.compact, borderRadius: radius.sm - PHOTO_PAD.compact },
+  caption: {
+    maxWidth: PHOTO.full,
+    marginTop: CAPTION_GAP,
+    fontSize: fontSize.xs,
+    lineHeight: CAPTION_LINE,
+    fontWeight: "800",
+    color: colors.textSecondary,
+    textAlign: "center",
+  },
+  captionMine: { color: colors.white },
+  memoryBadge: {
+    position: "absolute",
+    top: PHOTO_PAD.full + 4,
+    right: PHOTO_PAD.full + 4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: colors.accent,
+    borderWidth: 1.5,
+    borderColor: colors.white,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

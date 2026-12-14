@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { type BarcodeScanningResult, CameraView, useCameraPermissions } from "expo-camera";
+import { useRouter } from "expo-router";
 import React, { useRef, useState } from "react";
 import { ActivityIndicator, Keyboard, Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -14,6 +15,7 @@ import { useReadySession } from "@/src/contexts/SessionContext";
 import { useFriendRequests, useFriends } from "@/src/hooks/useFriends";
 import { useUserProfile } from "@/src/hooks/useUserProfile";
 import { MY_ID_LENGTH } from "@/src/lib/constants";
+import { parseEventLink } from "@/src/lib/eventLink";
 import { normalizeMyId, parseFriendQr } from "@/src/lib/ids";
 import type { UserProfile } from "@/src/lib/models";
 import { enterDown, enterFade, enterUp, haptic } from "@/src/motion";
@@ -73,6 +75,7 @@ const SCAN_MESSAGES = {
 
 function QrScanner({ relationOf }: { relationOf: RelationOf }) {
   const { uid, blockedUserIds } = useReadySession();
+  const router = useRouter();
   const [permission, requestPermission] = useCameraPermissions();
   const [result, setResult] = useState<ScanResult | null>(null);
   // 同じ QR を写している間は何度も届くので、最初の 1 回だけ扱う
@@ -82,6 +85,12 @@ function QrScanner({ relationOf }: { relationOf: RelationOf }) {
     if (lockedRef.current) return;
     lockedRef.current = true;
     haptic.select();
+    // イベントの招待 QR なら、そのイベントを開く（この画面は閉じて置き換える）
+    const eventId = parseEventLink(data);
+    if (eventId) {
+      router.replace({ pathname: "/event/[id]", params: { id: eventId } });
+      return;
+    }
     const target = parseFriendQr(data);
     if (!target) setResult({ kind: "invalid" });
     else if (target === uid) setResult({ kind: "self" });
@@ -153,7 +162,9 @@ function QrScanner({ relationOf }: { relationOf: RelationOf }) {
           <Button title="もう一度読み取る" icon="scan-outline" variant="secondary" onPress={reset} />
         </>
       ) : (
-        <Text style={styles.caption}>相手のマイページの「マイQRコード」を枠の中に写してください</Text>
+        <Text style={styles.caption}>
+          相手のマイページの「マイQRコード」を枠の中に写してください（イベントの招待QRも読み取れます）
+        </Text>
       )}
     </View>
   );

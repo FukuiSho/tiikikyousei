@@ -333,7 +333,7 @@ describe("イベント", () => {
     await assertSucceeds(deleteDoc(doc(alice(), "events/e1/participants/bob")));
   });
 
-  it("参加者は開催中だけ位置を送れて、主催者だけが見られる", async () => {
+  it("参加者は開催中だけ位置を送れて、主催者と参加者だけが見られる", async () => {
     await seedEvent(-10, 60);
     await seed("events/e1/participants/bob", { name: "ぼぶ", joinedAt: Timestamp.now() });
     const live = { lat: 35.681, lng: 139.691, updatedAt: serverTimestamp() };
@@ -341,8 +341,61 @@ describe("イベント", () => {
     await assertFails(setDoc(doc(carol(), "events/e1/liveLocations/carol"), live));
     await assertSucceeds(getDocs(collection(alice(), "events/e1/liveLocations")));
     await assertSucceeds(getDoc(doc(bob(), "events/e1/liveLocations/bob")));
-    await assertFails(getDocs(collection(bob(), "events/e1/liveLocations")));
+    await assertSucceeds(getDocs(collection(bob(), "events/e1/liveLocations")));
+    await assertFails(getDocs(collection(carol(), "events/e1/liveLocations")));
     await assertFails(getDoc(doc(carol(), "events/e1/liveLocations/bob")));
+  });
+
+  it("参加者はほかの参加者の位置を読める。参加していない人は読めない", async () => {
+    await seedEvent(-10, 60);
+    await seed("events/e1/participants/bob", { name: "ぼぶ", joinedAt: Timestamp.now() });
+    await seed("events/e1/participants/carol", { name: "きゃろる", joinedAt: Timestamp.now() });
+    await seed("events/e1/liveLocations/carol", { lat: 35.681, lng: 139.691, updatedAt: Timestamp.now() });
+    await assertSucceeds(getDoc(doc(bob(), "events/e1/liveLocations/carol")));
+    await assertSucceeds(getDocs(collection(bob(), "events/e1/liveLocations")));
+    // 参加していない人（dave）は 1 件も一覧も読めない
+    await assertFails(getDoc(doc(as("dave"), "events/e1/liveLocations/carol")));
+    await assertFails(getDocs(collection(as("dave"), "events/e1/liveLocations")));
+    // 取り消したら読めなくなる
+    await assertSucceeds(deleteDoc(doc(bob(), "events/e1/participants/bob")));
+    await assertFails(getDoc(doc(bob(), "events/e1/liveLocations/carol")));
+  });
+
+  describe("デモの再生情報", () => {
+    const bot = (extra: Record<string, unknown> = {}) => ({
+      name: "さくら（デモ）",
+      path: [35.68, 139.69, 35.681, 139.691],
+      speed: 4,
+      ...extra,
+    });
+    const demo = (bots: unknown[], extra: Record<string, unknown> = {}) => ({
+      demo: { startedAt: serverTimestamp(), bots, ...extra },
+    });
+
+    it("正しいデモ付きのイベントを作れて、主催者は最初から再生し直せる", async () => {
+      await assertSucceeds(setDoc(doc(alice(), "events/e1"), event("alice", demo([bot(), bot({ name: "はると（デモ）" })]))));
+      const path400 = Array.from({ length: 400 }, (_, i) => (i % 2 === 0 ? 35.68 : 139.69));
+      await assertSucceeds(
+        setDoc(doc(alice(), "events/e2"), event("alice", demo(Array.from({ length: 6 }, () => bot({ path: path400 })))))
+      );
+      await assertSucceeds(updateDoc(doc(alice(), "events/e1"), { "demo.startedAt": serverTimestamp() }));
+      await assertFails(updateDoc(doc(bob(), "events/e1"), { "demo.startedAt": serverTimestamp() }));
+    });
+
+    it("デモ参加者 7 人・長すぎる名前・余計なキー・範囲外の値は拒否", async () => {
+      const create = (data: Record<string, unknown>) => setDoc(doc(alice(), "events/e1"), event("alice", data));
+      await assertFails(create(demo(Array.from({ length: 7 }, () => bot()))));
+      await assertFails(create(demo([bot({ name: "あ".repeat(21) })])));
+      await assertFails(create(demo([bot({ name: "" })])));
+      await assertFails(create(demo([bot({ extra: true })])));
+      await assertFails(create(demo([bot()], { extra: true })));
+      await assertFails(create(demo([bot({ speed: 7 })])));
+      await assertFails(create(demo([bot({ speed: 0.1 })])));
+      await assertFails(create(demo([bot({ path: Array.from({ length: 401 }, () => 35) })])));
+      await assertFails(create({ demo: { startedAt: "今", bots: [bot()] } }));
+      await assertFails(create({ demo: { bots: [bot()] } }));
+      await assertFails(create({ demo: "デモ" }));
+    });
   });
 
   it("開催前（30 分より前）と終了後は位置を送れない", async () => {

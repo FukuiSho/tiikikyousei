@@ -1,9 +1,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import MapView, { Circle } from "react-native-maps";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import MapView, { Circle, Region } from "react-native-maps";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -18,10 +18,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmptyState } from "@/src/components/EmptyState";
 import { Loading } from "@/src/components/Loading";
-import { PostMarker } from "@/src/components/PostMarker";
+import { estimatePostMarkerSize, PostMarker } from "@/src/components/PostMarker";
 import { EventSuggestionSheet } from "@/src/components/map/EventSuggestionSheet";
 import { ALL_LAYERS_ON, LayerChips, LayerVisibility, MapLayer } from "@/src/components/map/LayerChips";
-import { EventPin, FriendPin, MemoryPin, PersonPin } from "@/src/components/map/MapPins";
+import { EventPin, FriendPin, MemoryPin, PersonPin, photoPinSize } from "@/src/components/map/MapPins";
 import { INITIAL_DELTA, MAP_STYLE, regionAround } from "@/src/components/map/mapStyle";
 import { MemorySheet } from "@/src/components/map/MemorySheet";
 import { NearbyPersonSheet } from "@/src/components/map/NearbyPersonSheet";
@@ -48,6 +48,7 @@ import { NEARBY_RADIUS_M } from "@/src/lib/constants";
 import type { EventSuggestion } from "@/src/lib/eventSuggestion";
 import { eventStatus } from "@/src/lib/eventStatus";
 import { distanceMeters, spreadOverlapping } from "@/src/lib/geo";
+import { DeclutterItem, MapScale, pickFullMarkers, sameScale, scaleFromRegion } from "@/src/lib/mapDeclutter";
 import type { Memory, Post } from "@/src/lib/models";
 import { spreadOverlapping as spreadPeople } from "@/src/lib/privacy";
 import { totalReactions } from "@/src/lib/reactions";
@@ -131,6 +132,66 @@ export default function MapScreen() {
     (post: Post) => router.push({ pathname: "/post/[id]", params: { id: post.id } }),
     [router]
   );
+  const openMemory = useCallback((memory: Memory) => setMemorySheet({ open: true, memory }), []);
+
+  // 重なりの整理。結果は縮尺（ズーム）だけで決まるので、縮尺がほぼ同じなら state を変えず、平行移動では描き直さない
+  const { width: mapWidth } = useWindowDimensions();
+  const [scale, setScale] = useState<MapScale | null>(null);
+  const roughLatitude = Math.round(location?.latitude ?? 35);
+  // 地図が最初の範囲を知らせてくるまでは、最初に表示する範囲（縦長の画面では経度の幅がそのまま画面の幅）で見積もる
+  const initialScale = useMemo(
+    () =>
+      scaleFromRegion(
+        { latitude: roughLatitude, longitude: 0, latitudeDelta: INITIAL_DELTA, longitudeDelta: INITIAL_DELTA },
+        mapWidth
+      ),
+    [roughLatitude, mapWidth]
+  );
+  const onRegionChangeComplete = useCallback(
+    (region: Region) => {
+      const next = scaleFromRegion(region, mapWidth);
+      if (next) setScale((prev) => (sameScale(prev, next) ? prev : next));
+    },
+    [mapWidth]
+  );
+  const currentScale = scale ?? initialScale;
+
+  const declutterItems = useMemo(() => {
+    const items: DeclutterItem[] = [];
+    if (layers.posts) {
+      for (const post of visiblePosts) {
+        const isMine = post.authorId === uid;
+        const reactions = totalReactions(post.reactions, blockedUserIds);
+        const at = postCoords.get(post.id) ?? post;
+        items.push({
+          id: `post:${post.id}`,
+          latitude: at.latitude,
+          longitude: at.longitude,
+          ...estimatePostMarkerSize(post, reactions, isMine),
+          isMine,
+          reactions,
+          createdAtMs: post.createdAt?.getTime() ?? 0,
+        });
+      }
+    }
+    if (layers.memories) {
+      // 思い出は自分のものなので「自分の投稿」と同じ優先度
+      const size = photoPinSize(false);
+      for (const m of memories) {
+        items.push({
+          id: `memory:${m.id}`,
+          latitude: m.latitude,
+          longitude: m.longitude,
+          ...size,
+          isMine: true,
+          reactions: 0,
+          createdAtMs: (m.takenAt ?? m.createdAt)?.getTime() ?? 0,
+        });
+      }
+    }
+    return items;
+  }, [layers.posts, layers.memories, visiblePosts, postCoords, memories, uid, blockedUserIds]);
+  const fullIds = useMemo(() => pickFullMarkers(declutterItems, currentScale), [declutterItems, currentScale]);
 
   const recenter = () => {
     if (!location) return;
@@ -197,6 +258,7 @@ export default function MapScreen() {
         pitchEnabled={false}
         showsPointsOfInterests={false}
         mapPadding={{ top: insets.top + 130, bottom: tabBarSpace + 70, left: 0, right: 0 }}
+        onRegionChangeComplete={onRegionChangeComplete}
       >
         <Circle
           center={location}
@@ -207,11 +269,11 @@ export default function MapScreen() {
         />
         {layers.memories &&
           memories.map((m) => (
-            <MemoryPin
+            <MemoryMarker
               key={`memory-${m.id}`}
-              coordinate={m}
-              photoURL={m.photoURL}
-              onPress={() => setMemorySheet({ open: true, memory: m })}
+              memory={m}
+              compact={!fullIds.has(`memory:${m.id}`)}
+              onOpen={openMemory}
             />
           ))}
         {layers.events &&
@@ -246,6 +308,7 @@ export default function MapScreen() {
               reactionCount={totalReactions(post.reactions, blockedUserIds)}
               isMine={post.authorId === uid}
               onPress={openPost}
+              compact={!fullIds.has(`post:${post.id}`)}
             />
           ))}
       </MapView>
@@ -432,6 +495,19 @@ export default function MapScreen() {
     </View>
   );
 }
+
+/** 思い出のピン。押したときの処理を安定させ、縮尺が変わっても大きさの変わらないピンは描き直さない */
+const MemoryMarker = memo(function MemoryMarker({
+  memory,
+  compact,
+  onOpen,
+}: {
+  memory: Memory;
+  compact: boolean;
+  onOpen: (memory: Memory) => void;
+}) {
+  return <MemoryPin coordinate={memory} photoURL={memory.photoURL} compact={compact} onPress={() => onOpen(memory)} />;
+});
 
 /** すれ違いがオンのとき、波紋が広がり続ける小さな点 */
 function PulseDot({ active }: { active: boolean }) {

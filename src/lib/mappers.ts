@@ -5,7 +5,9 @@
 import { myIdFromUid } from "./ids";
 import type {
   CommunityEvent,
+  DemoBot,
   Encounter,
+  EventDemo,
   FriendRequest,
   Friendship,
   LiveLocation,
@@ -164,7 +166,27 @@ export const toEvent = (id: string, data: Data): CommunityEvent | null => {
     tags: strList(data.tags),
     aiSuggested: data.aiSuggested === true,
     createdAt: toDate(data.createdAt),
+    demo: toEventDemo(data.demo),
   };
+};
+
+/** デモ参加者の形が崩れていたら、その人だけ除く（経路は 2 点以上・速さは正の数） */
+const toDemoBot = (value: unknown): DemoBot | null => {
+  if (typeof value !== "object" || value === null) return null;
+  const bot = value as Data;
+  const name = str(bot.name);
+  const speed = num(bot.speed);
+  const path = Array.isArray(bot.path) ? bot.path.filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
+  if (!name || speed === null || speed <= 0 || path.length < 4 || path.length % 2 !== 0) return null;
+  return { name, path, speed };
+};
+
+/** デモの再生情報。なければ（ふつうのイベントなら）null */
+export const toEventDemo = (value: unknown): EventDemo | null => {
+  if (typeof value !== "object" || value === null) return null;
+  const demo = value as Data;
+  const bots = Array.isArray(demo.bots) ? demo.bots.map(toDemoBot).filter((b): b is DemoBot => b !== null) : [];
+  return { startedAt: toDate(demo.startedAt), bots };
 };
 
 export const toParticipant = (uid: string, data: Data): Participant => ({

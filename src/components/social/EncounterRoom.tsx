@@ -1,5 +1,4 @@
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
 import React, { useEffect, useState } from "react";
 import { AppState, LayoutChangeEvent, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
@@ -14,195 +13,196 @@ import Animated, {
 import { useUserProfile } from "../../hooks/useUserProfile";
 import type { Encounter } from "../../lib/models";
 import { enterFade, enterPop } from "../../motion";
-import { colors, elevation, fontSize, gradients, radius, spacing } from "../../theme";
+import { colors, elevation, fontSize, radius, spacing } from "../../theme";
 import { Avatar } from "../Avatar";
 import { Button } from "../Button";
+import { dayPeriod, planSpots, type RoomArea, type Spot, wanderTarget } from "../home/homeLogic";
+import { RoomIllustration } from "../home/RoomIllustration";
 import { PressableScale } from "../ui/PressableScale";
 import { VisitorBubble } from "./VisitorBubble";
 
 /** 部屋に入れる最大人数（多すぎると重なって押しにくい） */
-export const ROOM_CAPACITY = 12;
+export const ROOM_CAPACITY = 10;
 
-const WALL_RATIO = 0.38;
+/** 部屋の高さのうち壁が占める割合 */
+const WALL_RATIO = 0.4;
 /** 部屋の白い縁取りの太さ（中の座標は縁の内側から数える） */
 const ROOM_BORDER = 4;
-const AVATAR = 46;
 const LABEL_H = 18;
-const UNIT_W = AVATAR + 26;
-const UNIT_H = AVATAR + 4 + LABEL_H;
+/** アイコンの周りの色の輪（友達・新しい訪問者・選択中の見分けに使う） */
+const RING = 2.5;
 /** 歩く速さ（px/秒）。ゆっくりうろうろする程度 */
-const WALK_SPEED = 24;
-const STEP_MIN = 40;
-const STEP_MAX = 150;
-const WALK_EASE = Easing.inOut(Easing.quad);
-
-type Bounds = { minX: number; maxX: number; minY: number; maxY: number };
+const WALK_SPEED = 22;
+/** 弾まない、ゆっくりした加減速 */
+const WALK_EASE = Easing.inOut(Easing.ease);
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
-/** uid から決まる 0〜1 の値（初めの立ち位置を人ごとにばらけさせる） */
-const hash01 = (text: string, salt: number) => {
-  let h = 2166136261 ^ salt;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 1000) / 1000;
+/** 人数に応じた訪問者の大きさ（多いときは少し小さくして重なりを減らす） */
+const metricsFor = (count: number) => {
+  const avatar = count > 6 ? 40 : 48;
+  const head = avatar + RING * 2;
+  const bodyW = Math.round(avatar * 0.8);
+  const bodyH = Math.round(avatar * 0.36);
+  const bodyTop = head - Math.round(avatar * 0.2);
+  const feet = bodyTop + bodyH;
+  const unitW = Math.max(avatar + 30, 72);
+  return { avatar, head, bodyW, bodyH, bodyTop, feet, unitW, unitH: feet + 4 + LABEL_H };
 };
 
-/** 最初の立ち位置。床を 4×3 のマスに分けて、人ごとに少しずらす */
-const initialSpot = (uid: string, index: number, b: Bounds) => {
-  const cols = 4;
-  const rows = 3;
-  const cellW = (b.maxX - b.minX) / cols;
-  const cellH = (b.maxY - b.minY) / rows;
-  const col = index % cols;
-  const row = Math.floor(index / cols) % rows;
-  return {
-    x: clamp(b.minX + cellW * (col + 0.2 + hash01(uid, 1) * 0.6), b.minX, b.maxX),
-    y: clamp(b.minY + cellH * (row + 0.2 + hash01(uid, 2) * 0.6), b.minY, b.maxY),
-  };
-};
+type Metrics = ReturnType<typeof metricsFor>;
 
 type WalkerProps = {
   encounter: Encounter;
   index: number;
-  bounds: Bounds;
+  spot: Spot;
+  area: RoomArea;
+  m: Metrics;
   /** 歩いてよいか（画面が見えていない・吹き出しを開いているときは止める） */
   walking: boolean;
+  /** 視差効果を減らす設定のときは、移動も瞬時にする */
+  still: boolean;
   selected: boolean;
   isFriend: boolean;
   isNew: boolean;
   onPress: (centerX: number) => void;
 };
 
-/** 部屋の中をゆっくり歩き回る訪問者 */
-function WalkingVisitor({ encounter, index, bounds, walking, selected, isFriend, isNew, onPress }: WalkerProps) {
+/** 部屋の中の持ち場の近くを、ゆっくり歩き回る訪問者（アイコンの頭・体・名札） */
+function WalkingVisitor({
+  encounter,
+  index,
+  spot,
+  area,
+  m,
+  walking,
+  still,
+  selected,
+  isFriend,
+  isNew,
+  onPress,
+}: WalkerProps) {
   const profile = useUserProfile(encounter.uid);
-  const [start] = useState(() => initialSpot(encounter.uid, index, bounds));
+  const [start] = useState(() => ({ x: spot.cx, y: spot.cy }));
   const x = useSharedValue(start.x);
   const y = useSharedValue(start.y);
-  const { minX, maxX, minY, maxY } = bounds;
+  const { cx, cy, rx, ry } = spot;
+  const { minX, maxX, minY, maxY } = area;
+
+  // 人数が変わって持ち場が移ったら、持ち場まで歩いて戻る
+  useEffect(() => {
+    const away = Math.abs(x.get() - cx) > rx + 1 || Math.abs(y.get() - cy) > ry + 1;
+    if (!away) return;
+    if (still) {
+      x.set(cx);
+      y.set(cy);
+      return;
+    }
+    const duration = clamp((Math.hypot(x.get() - cx, y.get() - cy) / WALK_SPEED) * 500, 600, 3000);
+    x.set(withTiming(cx, { duration, easing: WALK_EASE }));
+    y.set(withTiming(cy, { duration, easing: WALK_EASE }));
+  }, [cx, cy, rx, ry, still, x, y]);
 
   useEffect(() => {
     if (!walking) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const bounds = { minX, maxX, minY, maxY };
     const step = () => {
-      // 今いる場所から少し離れた地点を選び、距離に応じた時間をかけて歩く → 少し止まる、を繰り返す
-      const angle = Math.random() * Math.PI * 2;
-      const distance = STEP_MIN + Math.random() * (STEP_MAX - STEP_MIN);
-      const tx = clamp(x.get() + Math.cos(angle) * distance, minX, maxX);
-      const ty = clamp(y.get() + Math.sin(angle) * distance * 0.6, minY, maxY);
-      const travelled = Math.hypot(tx - x.get(), ty - y.get());
-      const duration = clamp((travelled / WALK_SPEED) * 1000, 1500, 6500);
-      x.set(withTiming(tx, { duration, easing: WALK_EASE }));
-      y.set(withTiming(ty, { duration, easing: WALK_EASE }));
-      timer = setTimeout(step, duration + 1200 + Math.random() * 2600);
+      // 持ち場の中の少し離れた地点へ、距離に応じた時間をかけて歩く → しばらく立ち止まる、を繰り返す
+      const target = wanderTarget({ cx, cy, rx, ry }, bounds, Math.random(), Math.random());
+      const travelled = Math.hypot(target.x - x.get(), target.y - y.get());
+      const duration = clamp((travelled / WALK_SPEED) * 1000, 1400, 7000);
+      x.set(withTiming(target.x, { duration, easing: WALK_EASE }));
+      y.set(withTiming(target.y, { duration, easing: WALK_EASE }));
+      timer = setTimeout(step, duration + 1600 + Math.random() * 3200);
     };
     // 全員が同時に歩き出さないよう、最初の一歩を人ごとにずらす
-    timer = setTimeout(step, 300 + Math.random() * 2200);
+    timer = setTimeout(step, 500 + Math.random() * 2500);
     return () => {
       if (timer) clearTimeout(timer);
       cancelAnimation(x);
       cancelAnimation(y);
     };
-  }, [walking, minX, maxX, minY, maxY, x, y]);
+  }, [walking, cx, cy, rx, ry, minX, maxX, minY, maxY, x, y]);
 
-  const style = useAnimatedStyle(() => ({
-    // 手前（下）にいる人ほど前に重ねる
-    zIndex: Math.round(y.value),
-    transform: [{ translateX: x.value }, { translateY: y.value }],
-  }));
+  const style = useAnimatedStyle(() => {
+    // 奥（上）にいる人ほど少し小さく見せて、部屋の奥行きを出す
+    const depth = maxY > minY ? (y.value - minY) / (maxY - minY) : 1;
+    return {
+      zIndex: Math.round(y.value),
+      transform: [{ translateX: x.value }, { translateY: y.value }, { scale: 0.9 + 0.1 * Math.min(1, Math.max(0, depth)) }],
+    };
+  });
 
   // 退会済みのユーザーは部屋に出さない
   if (profile === null) return null;
   const name = profile?.displayName ?? "";
+  const ringColor = selected ? colors.primary : isNew ? colors.accent : colors.surface;
+  const label = [name || "訪問者", isFriend ? "友達" : null, isNew ? "新しい訪問者" : null, `${encounter.count}回すれ違い`]
+    .filter(Boolean)
+    .join("、");
 
   return (
-    <Animated.View style={[styles.unit, style]}>
+    <Animated.View style={[styles.unit, { width: m.unitW, height: m.unitH }, style]}>
       <PressableScale
-        onPress={() => onPress(x.get() + UNIT_W / 2)}
+        onPress={() => onPress(x.get() + m.unitW / 2)}
         scaleTo={0.96}
-        style={styles.unitInner}
+        style={styles.fill}
         accessibilityRole="button"
-        accessibilityLabel={`${name || "訪問者"}、${encounter.count}回すれ違い。吹き出しを開く`}
+        accessibilityLabel={`${label}。吹き出しを開く`}
         accessibilityState={{ selected }}
       >
-        <Animated.View entering={enterPop(80 + index * 40)} style={styles.avatarWrap}>
-          <View style={styles.shadow} />
-          <Avatar uri={profile?.iconURL} name={name} size={AVATAR} ring={selected} />
-          {isFriend ? (
-            <View style={styles.friendBadge}>
-              <Ionicons name="people" size={9} color={colors.white} />
-            </View>
-          ) : null}
+        <Animated.View entering={enterPop(80 + index * 40)} style={styles.fill}>
+          <View
+            style={[
+              styles.shadow,
+              { top: m.feet - 4, width: m.bodyW * 1.15, left: (m.unitW - m.bodyW * 1.15) / 2 },
+            ]}
+          />
+          <View
+            style={[
+              styles.body,
+              {
+                top: m.bodyTop,
+                left: (m.unitW - m.bodyW) / 2,
+                width: m.bodyW,
+                height: m.bodyH,
+                borderTopLeftRadius: m.bodyH,
+                borderTopRightRadius: m.bodyH,
+                backgroundColor: isFriend ? colors.primary : colors.sky,
+              },
+            ]}
+          />
+          <View
+            style={[
+              styles.head,
+              {
+                left: (m.unitW - m.head) / 2,
+                width: m.head,
+                height: m.head,
+                borderRadius: m.head / 2,
+                backgroundColor: ringColor,
+              },
+            ]}
+          >
+            <Avatar uri={profile?.iconURL} name={name} size={m.avatar} />
+          </View>
           {isNew ? (
-            <View style={styles.newBadge}>
+            <View style={[styles.newBadge, { left: (m.unitW + m.head) / 2 - 20 }]}>
               <Text style={styles.newText}>NEW</Text>
             </View>
           ) : null}
+          <View style={[styles.tagRow, { top: m.feet + 4 }]}>
+            <View style={[styles.nameTag, selected && styles.nameTagSelected]}>
+              {isFriend ? <Ionicons name="people" size={10} color={selected ? colors.white : colors.primary} /> : null}
+              <Text style={[styles.nameText, selected && styles.nameTextSelected]} numberOfLines={1}>
+                {name || "…"}
+              </Text>
+            </View>
+          </View>
         </Animated.View>
-        <View style={[styles.nameTag, selected && styles.nameTagSelected]}>
-          <Text style={[styles.nameText, selected && styles.nameTextSelected]} numberOfLines={1}>
-            {name || "…"}
-          </Text>
-        </View>
       </PressableScale>
     </Animated.View>
-  );
-}
-
-/** 壁と床、窓や絵などの飾り（画像素材は使わず View とグラデーションで描く） */
-function RoomBackdrop({ width, height }: { width: number; height: number }) {
-  const wallH = height * WALL_RATIO;
-  const floorH = height - wallH;
-  return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      <LinearGradient colors={gradients.heroWash} style={[styles.wall, { height: wallH }]} />
-      <View
-        style={[
-          styles.window,
-          { left: width * 0.1, top: wallH * 0.16, width: width * 0.32, height: wallH * 0.5 },
-        ]}
-      >
-        <LinearGradient colors={gradients.aurora} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.windowSky} />
-        <View style={styles.windowBarV} />
-        <View style={styles.windowBarH} />
-      </View>
-      <View
-        style={[
-          styles.frame,
-          { right: width * 0.13, top: wallH * 0.24, width: width * 0.18, height: wallH * 0.34 },
-        ]}
-      >
-        <LinearGradient colors={gradients.sunrise} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.frameArt} />
-      </View>
-      <LinearGradient
-        colors={[colors.surfaceMuted, colors.skeleton]}
-        style={[styles.floor, { top: wallH, height: floorH }]}
-      >
-        {[0.22, 0.48, 0.76].map((r) => (
-          <View key={r} style={[styles.floorLine, { top: floorH * r }]} />
-        ))}
-      </LinearGradient>
-      <View style={[styles.baseboard, { top: wallH - 5 }]} />
-      <View
-        style={[
-          styles.rug,
-          {
-            left: width * 0.2,
-            width: width * 0.6,
-            top: wallH + floorH * 0.38,
-            height: floorH * 0.36,
-          },
-        ]}
-      />
-      <View style={[styles.plant, { right: width * 0.04, top: wallH - 44 }]}>
-        <View style={[styles.leaf, styles.leafA]} />
-        <View style={[styles.leaf, styles.leafB]} />
-        <View style={styles.pot} />
-      </View>
-    </View>
   );
 }
 
@@ -211,6 +211,7 @@ type EmptyInfo = {
   title: string;
   message: string;
   actionTitle?: string;
+  actionIcon?: keyof typeof Ionicons.glyphMap;
   onAction?: () => void;
 };
 
@@ -223,6 +224,8 @@ type Props = {
   active: boolean;
   /** 誰もいないときの案内 */
   empty: EmptyInfo;
+  /** 今の時刻（窓の空と時計に使う） */
+  now: Date;
   onOpenProfile: (uid: string) => void;
 };
 
@@ -236,8 +239,17 @@ const useAppActive = () => {
   return active;
 };
 
+function LegendItem({ color, label }: { color: string; label: string }) {
+  return (
+    <View style={styles.legendItem}>
+      <View style={[styles.legendDot, { backgroundColor: color }]} />
+      <Text style={styles.legendText}>{label}</Text>
+    </View>
+  );
+}
+
 /** すれ違い訪問者の部屋。押した人の吹き出しを部屋の下に出す */
-export function EncounterRoom({ visitors, friendIds, newUids, active, empty, onOpenProfile }: Props) {
+export function EncounterRoom({ visitors, friendIds, newUids, active, empty, now, onOpenProfile }: Props) {
   const reduceMotion = useReducedMotion();
   const appActive = useAppActive();
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
@@ -245,6 +257,8 @@ export function EncounterRoom({ visitors, friendIds, newUids, active, empty, onO
 
   const selected = selection ? (visitors.find((v) => v.uid === selection.uid) ?? null) : null;
   const canWalk = active && appActive && !reduceMotion;
+  const m = metricsFor(visitors.length);
+  const hasNew = visitors.some((v) => newUids?.has(v.uid));
 
   const onLayout = (e: LayoutChangeEvent) => {
     const width = e.nativeEvent.layout.width - ROOM_BORDER * 2;
@@ -252,21 +266,35 @@ export function EncounterRoom({ visitors, friendIds, newUids, active, empty, onO
     setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
   };
 
-  const bounds: Bounds | null = size
-    ? {
-        minX: 6,
-        maxX: Math.max(6, size.width - UNIT_W - 6),
-        minY: size.height * WALL_RATIO - AVATAR * 0.55,
-        maxY: Math.max(size.height * WALL_RATIO, size.height - UNIT_H - 8),
-      }
+  // 足もとが床に乗る範囲だけを歩けるようにする
+  const area: RoomArea | null = size
+    ? (() => {
+        const minY = size.height * WALL_RATIO + 10 - m.feet;
+        return {
+          minX: 4,
+          maxX: Math.max(4, size.width - m.unitW - 4),
+          minY,
+          maxY: Math.max(minY, size.height - m.unitH - 4),
+        };
+      })()
     : null;
+  const spots = area ? planSpots(visitors.map((v) => v.uid), area, { w: m.unitW, h: m.unitH }) : [];
 
   return (
     <View style={styles.container}>
       <View style={styles.room} onLayout={onLayout}>
-        {size && bounds ? (
+        {size && area ? (
           <>
-            <RoomBackdrop width={size.width} height={size.height} />
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <RoomIllustration
+                width={size.width}
+                height={size.height}
+                wallRatio={WALL_RATIO}
+                period={dayPeriod(now.getHours())}
+                hour={now.getHours()}
+                minute={now.getMinutes()}
+              />
+            </View>
             {/* 床を押すと吹き出しを閉じる */}
             <Pressable
               style={StyleSheet.absoluteFill}
@@ -279,8 +307,11 @@ export function EncounterRoom({ visitors, friendIds, newUids, active, empty, onO
                 key={encounter.uid}
                 encounter={encounter}
                 index={index}
-                bounds={bounds}
+                spot={spots[index]}
+                area={area}
+                m={m}
                 walking={canWalk && selected?.uid !== encounter.uid}
+                still={reduceMotion}
                 selected={selected?.uid === encounter.uid}
                 isFriend={friendIds.has(encounter.uid)}
                 isNew={newUids?.has(encounter.uid) ?? false}
@@ -294,19 +325,17 @@ export function EncounterRoom({ visitors, friendIds, newUids, active, empty, onO
               />
             ))}
             {visitors.length === 0 ? (
-              <Animated.View
-                entering={enterFade(120)}
-                pointerEvents="box-none"
-                style={[styles.emptyWrap, { top: size.height * WALL_RATIO * 0.55 }]}
-              >
+              <Animated.View entering={enterFade(120)} pointerEvents="box-none" style={styles.emptyWrap}>
                 <View style={styles.emptyCard}>
-                  <View style={styles.emptyIcon}>
-                    <Ionicons name={empty.icon} size={20} color={colors.primary} />
+                  <View style={styles.emptyHead}>
+                    <View style={styles.emptyIcon}>
+                      <Ionicons name={empty.icon} size={18} color={colors.primary} />
+                    </View>
+                    <Text style={styles.emptyTitle}>{empty.title}</Text>
                   </View>
-                  <Text style={styles.emptyTitle}>{empty.title}</Text>
                   <Text style={styles.emptyMessage}>{empty.message}</Text>
                   {empty.actionTitle && empty.onAction ? (
-                    <Button title={empty.actionTitle} onPress={empty.onAction} compact />
+                    <Button title={empty.actionTitle} icon={empty.actionIcon} onPress={empty.onAction} compact />
                   ) : null}
                 </View>
               </Animated.View>
@@ -314,11 +343,28 @@ export function EncounterRoom({ visitors, friendIds, newUids, active, empty, onO
           </>
         ) : null}
       </View>
+
+      {visitors.length > 0 ? (
+        <View style={styles.legend}>
+          <LegendItem color={colors.primary} label="友達" />
+          <LegendItem color={colors.sky} label="すれ違った人" />
+          {hasNew ? (
+            <View style={styles.legendItem}>
+              <View style={styles.legendNew}>
+                <Text style={styles.legendNewText}>NEW</Text>
+              </View>
+              <Text style={styles.legendText}>新しい訪問者</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+
       {selected && selection ? (
         <VisitorBubble
           key={selected.uid}
           encounter={selected}
           isFriend={friendIds.has(selected.uid)}
+          isNew={newUids?.has(selected.uid) ?? false}
           anchorX={selection.anchorX}
           onClose={() => setSelection(null)}
           onOpenProfile={() => onOpenProfile(selected.uid)}
@@ -329,7 +375,7 @@ export function EncounterRoom({ visitors, friendIds, newUids, active, empty, onO
 }
 
 const styles = StyleSheet.create({
-  container: { gap: spacing.sm },
+  container: { gap: spacing.md },
   room: {
     width: "100%",
     aspectRatio: 1,
@@ -340,82 +386,15 @@ const styles = StyleSheet.create({
     borderColor: colors.surface,
     ...elevation.sm,
   },
-  wall: { position: "absolute", top: 0, left: 0, right: 0 },
-  window: {
-    position: "absolute",
-    borderRadius: radius.md,
-    borderWidth: 4,
-    borderColor: colors.surface,
-    overflow: "hidden",
-    backgroundColor: colors.surface,
-  },
-  windowSky: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0.35 },
-  windowBarV: { position: "absolute", top: 0, bottom: 0, left: "50%", width: 3, marginLeft: -1.5, backgroundColor: colors.surface },
-  windowBarH: { position: "absolute", left: 0, right: 0, top: "50%", height: 3, marginTop: -1.5, backgroundColor: colors.surface },
-  frame: {
-    position: "absolute",
-    borderRadius: radius.sm,
-    borderWidth: 4,
-    borderColor: colors.surface,
-    overflow: "hidden",
-    backgroundColor: colors.surface,
-    ...elevation.sm,
-  },
-  frameArt: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0.55 },
-  floor: { position: "absolute", left: 0, right: 0 },
-  floorLine: { position: "absolute", left: 0, right: 0, height: StyleSheet.hairlineWidth * 2, backgroundColor: colors.hairline },
-  baseboard: { position: "absolute", left: 0, right: 0, height: 5, backgroundColor: colors.border },
-  rug: {
-    position: "absolute",
-    borderRadius: radius.pill,
-    backgroundColor: colors.accentSoft,
-    borderWidth: 3,
-    borderColor: colors.surface,
-  },
-  plant: { position: "absolute", width: 40, height: 56, alignItems: "center" },
-  leaf: { position: "absolute", borderRadius: radius.pill },
-  leafA: { width: 26, height: 30, top: 0, left: 2, backgroundColor: colors.primary },
-  leafB: { width: 22, height: 26, top: 8, right: 2, backgroundColor: colors.primaryPressed },
-  pot: {
-    position: "absolute",
-    bottom: 0,
-    width: 26,
-    height: 22,
-    borderBottomLeftRadius: radius.sm,
-    borderBottomRightRadius: radius.sm,
-    borderTopLeftRadius: 3,
-    borderTopRightRadius: 3,
-    backgroundColor: colors.accent,
-  },
+  fill: { flex: 1 },
 
-  unit: { position: "absolute", top: 0, left: 0, width: UNIT_W, height: UNIT_H },
-  unitInner: { flex: 1, alignItems: "center", gap: 4 },
-  avatarWrap: { width: AVATAR, height: AVATAR, alignItems: "center" },
-  shadow: {
-    position: "absolute",
-    bottom: -4,
-    width: AVATAR * 0.7,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: colors.hairline,
-  },
-  friendBadge: {
-    position: "absolute",
-    right: -2,
-    bottom: -2,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.primary,
-    borderWidth: 2,
-    borderColor: colors.surface,
-  },
+  unit: { position: "absolute", top: 0, left: 0 },
+  shadow: { position: "absolute", height: 7, borderRadius: 4, backgroundColor: colors.hairline },
+  body: { position: "absolute", borderBottomLeftRadius: 5, borderBottomRightRadius: 5 },
+  head: { position: "absolute", top: 0, alignItems: "center", justifyContent: "center" },
   newBadge: {
     position: "absolute",
     top: -6,
-    right: -10,
     backgroundColor: colors.accent,
     borderRadius: radius.pill,
     paddingHorizontal: 5,
@@ -424,36 +403,54 @@ const styles = StyleSheet.create({
     borderColor: colors.surface,
   },
   newText: { fontSize: 9, fontWeight: "900", color: colors.white, letterSpacing: 0.4 },
+  tagRow: { position: "absolute", left: 0, right: 0, height: LABEL_H, alignItems: "center" },
   nameTag: {
-    maxWidth: UNIT_W,
+    maxWidth: "100%",
     height: LABEL_H,
-    justifyContent: "center",
-    paddingHorizontal: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 7,
     borderRadius: radius.pill,
     backgroundColor: colors.glass,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
   },
-  nameTagSelected: { backgroundColor: colors.primary },
-  nameText: { fontSize: 10, fontWeight: "800", color: colors.text },
+  nameTagSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  nameText: { flexShrink: 1, fontSize: 10, fontWeight: "800", color: colors.text },
   nameTextSelected: { color: colors.white },
 
-  emptyWrap: { position: "absolute", left: spacing.lg, right: spacing.lg, alignItems: "center" },
-  emptyCard: {
+  legend: {
+    flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
+    columnGap: spacing.lg,
+    rowGap: spacing.xs,
+    paddingHorizontal: spacing.xs,
+  },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+  legendDot: { width: 10, height: 10, borderRadius: 5 },
+  legendText: { fontSize: fontSize.xs, fontWeight: "700", color: colors.textSecondary },
+  legendNew: { backgroundColor: colors.accent, borderRadius: radius.pill, paddingHorizontal: 5, paddingVertical: 1 },
+  legendNewText: { fontSize: 9, fontWeight: "900", color: colors.white, letterSpacing: 0.4 },
+
+  emptyWrap: { position: "absolute", left: spacing.lg, right: spacing.lg, bottom: spacing.lg },
+  emptyCard: {
     gap: spacing.sm,
     backgroundColor: colors.glass,
     borderRadius: radius.xl,
-    paddingVertical: spacing.lg,
-    paddingHorizontal: spacing.lg,
-    ...elevation.sm,
+    padding: spacing.lg,
+    ...elevation.md,
   },
+  emptyHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   emptyIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.primarySoft,
   },
-  emptyTitle: { fontSize: fontSize.md, fontWeight: "800", color: colors.text, textAlign: "center" },
-  emptyMessage: { fontSize: fontSize.sm, color: colors.textSecondary, textAlign: "center", lineHeight: 19 },
+  emptyTitle: { flex: 1, fontSize: fontSize.md, fontWeight: "800", color: colors.text },
+  emptyMessage: { fontSize: fontSize.sm, color: colors.textSecondary, lineHeight: 19, marginBottom: spacing.xs },
 });
